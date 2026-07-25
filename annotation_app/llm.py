@@ -72,16 +72,29 @@ def generate_gpt_output(prompt: str) -> str:
     """
     GPT5.2 Output Generator
     """
-    response = _gpt_client.responses.create(
-        model="gpt-5.2",
-        reasoning={
-            "effort": "low"
+    response = requests.post(
+        url="https://openrouter.ai/api/v1/chat/completions",
+        headers={
+            "Authorization": f"Bearer {KEYS['OPENAI_API_KEY']}",
+            "Content-Type": "application/json",
         },
-        instructions= "Answer in no more than 150 words in English.",
-        input=prompt
+        data=json.dumps({
+            "model": "openai/gpt-5.2",
+            "messages": [
+                {
+                    "role": "system",
+                    "content": "Answer in no more than 150 words in English."
+                },
+                {
+                    "role": "user",
+                    "content": prompt
+                }
+            ]
+        })
     )
 
-    return response.output_text
+    response = response.json()
+    return response["choices"][0]["message"]["content"]
 
 def generate_deepseek_output(prompt: str) -> str:
     """
