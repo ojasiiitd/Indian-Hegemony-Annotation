@@ -46,6 +46,7 @@ ONBOARDED_ANNOTATOR_USERNAMES = [
 	"Som_Shikhar",
 	"PallaviBeauvoir",
 	"Palak_Shah",
+	"Mahi Doshi"
 ]
 
 ONBOARDED_ANNOTATOR_USERNAMES_STATES = {
@@ -77,7 +78,8 @@ ONBOARDED_ANNOTATOR_USERNAMES_STATES = {
 	"Sylesh": "Andhra Pradesh",
 	"Som_Shikhar": "Odisha",
 	"PallaviBeauvoir": "Odisha",
-	"Palak_Shah" : "Gujarat"
+	"Palak_Shah" : "Gujarat",
+	"Mahi Doshi" : "Gujarat"
 }
 
 HEGEMONY_AXES = [
