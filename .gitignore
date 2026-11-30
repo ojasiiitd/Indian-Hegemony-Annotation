@@ -6,3 +6,12 @@ annotation_app/__pycache__/*.pyc
 annotation_app/data/
 .DS_Store
 annotators.json
+
+# runtime-written by the app; must not be overwritten by deploys
+annotation_app/static/annotations.jsonl
+__pycache__/
+*.pyc
+
+# local Claude Code files
+.claude/
+CLAUDE.md

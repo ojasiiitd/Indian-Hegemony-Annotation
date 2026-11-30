@@ -10,6 +10,7 @@ import secrets
 from werkzeug.security import check_password_hash, generate_password_hash
 from functools import wraps
 from auth import auth_bp, load_annotators
+from deploy import deploy_bp
 from draft_store import *
 from datetime import datetime
 import uuid
@@ -42,6 +43,7 @@ from urllib.parse import urlencode
 app = Flask(__name__)
 app.secret_key = KEYS["FLASK_SECRET_KEY"]
 app.register_blueprint(auth_bp)
+app.register_blueprint(deploy_bp)
 initialize_iaa_storage()
 
 # If set, /examples will show only these annotation IDs (in this exact order).
