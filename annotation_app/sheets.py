@@ -14,11 +14,13 @@ _creds = Credentials.from_service_account_file(
     scopes=SCOPES
 )
 
-MAIN_SHEET = "testing"
-BACKUP_SHEET = "testing2"
-REVIEW_SHEET = "testreview"
-
-#---- for change on pythonanywhere
+# Worksheet (tab) names inside SHEET_NAME. Defaults are the dev/test tabs;
+# production sets SHEET_MAIN="Sheet1", SHEET_BACKUP="Sheet2",
+# SHEET_REVIEW="OutputReview" in its accounts/apikeys.json.
+MAIN_SHEET = str(KEYS.get("SHEET_MAIN") or "testing").strip()
+BACKUP_SHEET = str(KEYS.get("SHEET_BACKUP") or "testing2").strip()
+REVIEW_SHEET = str(KEYS.get("SHEET_REVIEW") or "testreview").strip()
+print(f"[sheets] Using worksheets: main={MAIN_SHEET!r} backup={BACKUP_SHEET!r} in {SHEET_NAME!r}")
 
 REVIEW_HEADERS = [
     "review_id",
