@@ -51,7 +51,14 @@
           <div class="column is-3"><p class="heading">Item</p>
             <p class="is-family-monospace is-size-7">{{ item.id if item else "new (not saved yet)" }}</p></div>
           <div class="column is-2"><p class="heading">State</p>
-            <p>{{ item.state if item else (form.state or user.state or "—") }}</p></div>
+            {% if not item and all_states %}
+              <div class="select is-small"><select id="new_state_select" onchange="v2PickState(this.value)">
+                <option value="" {% if not new_state %}selected{% endif %}>Pick a state / UT…</option>
+                {% for s in all_states %}<option value="{{ s }}" {% if s == new_state %}selected{% endif %}>{{ s }}</option>{% endfor %}
+              </select></div>
+            {% else %}
+              <p>{{ item.state if item else (new_state or "—") }}</p>
+            {% endif %}</div>
           <div class="column is-2"><p class="heading">Created by</p>
             <p>{{ item.annotator_name if item else user.username }}</p></div>
           <div class="column is-2"><p class="heading">Working on it</p>
@@ -72,7 +79,7 @@
 
     <form method="POST" id="v2_form" data-dirty-track
           action="{{ url_for('v2.new_item') if is_new else url_for('v2.edit_item', item_id=item.id) }}">
-      {% if is_new %}<input type="hidden" name="state" value="{{ form.state or user.state or '' }}">{% endif %}
+      {% if is_new %}<input type="hidden" name="state" id="new_state" value="{{ new_state or '' }}">{% endif %}
       <fieldset {% if not editable %}disabled{% endif %}>
 
       <!-- PROMPTS -->
@@ -89,7 +96,7 @@
               {% else %}
                 <textarea class="textarea" id="base_prompt_input" name="base_prompt" rows="3" required>{{ item.base_prompt if item else (form.base_prompt or "") }}</textarea>
                 <input type="hidden" id="current_annotation_id" value="{{ item.id if item else '' }}">
-                <input type="hidden" name="_state_for_similarity" id="similarity_state" value="{{ item.state if item else (user.state or '') }}">
+                <input type="hidden" name="_state_for_similarity" id="similarity_state" value="{{ item.state if item else (new_state or '') }}">
                 <div class="field mt-3">
                   <button type="button" id="check_similarity_btn" class="button is-danger has-text-weight-semibold"
                           onclick="v2CheckSimilarity()">Check Similarity</button>
@@ -101,7 +108,7 @@
 
             <div class="column">
               <label class="label">Translated Base Prompt</label>
-              <div class="field">
+              <div class="field" id="lang_field">
                 {% set cur_lang = (item.translated_language if item else none) or (languages[0] if languages else "") %}
                 {% if languages|length > 1 %}
                   <div class="select is-small mb-2">
@@ -294,6 +301,40 @@ function v2RenderPreview(id) {
   if (window.renderMarkdownElement) window.renderMarkdownElement(preview, text);
   else preview.textContent = text;
 }
+
+{% if not item and all_states %}
+// Admin creating a new item: the state picker sets the item's state, the
+// similarity scope and the language choices.
+const STATE_LANGUAGES = {{ state_languages | tojson }};
+function v2PickState(state) {
+  document.getElementById("new_state").value = state;
+  document.getElementById("similarity_state").value = state;
+  const langs = STATE_LANGUAGES[state] || [];
+  const box = document.getElementById("lang_field");
+  box.replaceChildren();
+  let el;
+  if (langs.length > 1) {
+    const wrap = document.createElement("div"); wrap.className = "select is-small mb-2";
+    el = document.createElement("select");
+    langs.forEach(l => el.add(new Option(l, l)));
+    wrap.appendChild(el); box.appendChild(wrap);
+    const help = document.createElement("span"); help.className = "help is-inline ml-2";
+    help.textContent = "Official languages of this state — pick the one you write in.";
+    box.appendChild(help);
+  } else if (langs.length === 1) {
+    el = document.createElement("input"); el.type = "hidden"; el.value = langs[0];
+    const help = document.createElement("p"); help.className = "help mb-2";
+    help.append("Language: ", Object.assign(document.createElement("strong"), {textContent: langs[0]}),
+                " (the state's official language). Models answer in this language.");
+    box.append(el, help);
+  } else {
+    el = document.createElement("input"); el.className = "input is-small mb-2";
+    el.placeholder = "Language (no official language configured for this state)";
+    box.appendChild(el);
+  }
+  el.name = "translated_language"; el.id = "translated_language";
+}
+{% endif %}
 
 async function v2Generate(slot, variant) {
   const prefix = `g_${slot}_${variant}`;

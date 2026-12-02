@@ -46,8 +46,6 @@ AXIS_MAP = {"social": "social", "economic": "economic", "religious": "religious"
             "gender": "gender", "linguistic": "linguistic", "colorism": "colourism"}
 VERDICT_MAP = {"": "pending", "yes": "accepted", "needs_restructuring": "needs_restructuring",
                "no": "rejected"}
-NE_STATES = {"Arunachal Pradesh", "Assam", "Manipur", "Meghalaya", "Mizoram",
-             "Nagaland", "Sikkim", "Tripura"}
 
 
 def now():
@@ -64,10 +62,7 @@ def fmt_ts(raw):
     return f"{y:04d}-{mo:02d}-{d:02d} {h:02d}:{mi:02d}:{s:02d}"
 
 
-def zone_for(state, region):
-    if state in NE_STATES:
-        return "Northeast"
-    return region if region in v2_schema.ZONES else None
+zone_for = v2_schema.zone_for
 
 
 def yn(v):

@@ -10,14 +10,12 @@ from datetime import datetime, timezone
 import requests
 
 import v2_schema
-from config import KEYS
+from config import ALL_STATES, KEYS, region_for_state
 from v2_config import V2_DB_PATH, V2_EXPERIMENT_ID, languages_for, system_prompt
 
 AXES = v2_schema.AXES
 VARIANTS = v2_schema.VARIANTS
 VERDICTS = ["pending", "accepted", "needs_restructuring", "rejected"]
-NE_STATES = {"Arunachal Pradesh", "Assam", "Manipur", "Meghalaya", "Mizoram",
-             "Nagaland", "Sikkim", "Tripura"}
 
 _schema_ready = False
 
@@ -36,9 +34,8 @@ def connect():
 
 
 def zone_for(state, region=None):
-    if state in NE_STATES:
-        return "Northeast"
-    return region if region in v2_schema.ZONES else None
+    """Zone from the item's state (its region in REGION_STATE_MAP), not the user's signup region."""
+    return v2_schema.zone_for(state, region_for_state(state) or region)
 
 
 # ---------------------------------------------------------------- people
@@ -237,6 +234,14 @@ def _clean(v):
     return v or None
 
 
+def new_item_state(user, requested=None):
+    """State for a new item: admins pick any state or UT; annotators always get their signup state."""
+    if (user or {}).get("role") == "admin":
+        requested = (requested or "").strip()
+        return requested if requested in ALL_STATES else None
+    return ((user or {}).get("state") or "").strip() or None
+
+
 def save_item(conn, form, user, item_id=None):
     """Create or update an item from the v2 annotate form. Returns the item id.
 
@@ -246,9 +251,9 @@ def save_item(conn, form, user, item_id=None):
     person = person_id_for(conn, user)
     ts = now()
     if item_id is None:
-        state = (form.get("state") or user.get("state") or "").strip()
+        state = new_item_state(user, form.get("state"))
         if not state:
-            raise ValueError("state is required")
+            raise ValueError("Pick the state or union territory this item is for.")
         base_prompt = _clean(form.get("base_prompt"))
         if not base_prompt:
             raise ValueError("base prompt is required")

@@ -32,7 +32,7 @@
             <p class="help">Each item needs a base prompt, a translated base prompt, outputs and labels for all {{ n_slots }} models in both, and both ground truths.</p>
             {% endif %}
           </div>
-          <a class="button is-success" href="{{ url_for('v2.new_item') }}">+ New item</a>
+          <a class="button is-success" href="{{ url_for('v2.new_item', state=state) if (is_admin and state) else url_for('v2.new_item') }}">+ New item{% if is_admin and state %} in {{ state }}{% endif %}</a>
         </div>
         {% if is_admin %}
         <form method="GET" class="mt-3" id="queue_filters">

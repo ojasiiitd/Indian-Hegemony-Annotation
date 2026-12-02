@@ -59,7 +59,7 @@
         <summary class="title is-5 mb-3">Dashboard</summary>
         <div class="stat-grid mt-1">
           <div><div class="stat-tile"><div class="k">Items</div><div class="v">{{ t["items"] }}</div>
-            <div class="s">{{ t.carried }} from v1 · {{ t.new_v2 }} new · {{ t.states }} states</div></div></div>
+            <div class="s">{{ t.carried }} from v1 · {{ t.new_v2 }} new · {{ t.states }} of {{ dashboard.states|length }} states/UTs</div></div></div>
           <div><div class="stat-tile"><div class="k">Complete</div><div class="v">{{ t.complete }}</div>
             <div class="s">{{ t.in_progress }} in progress · {{ t.not_started }} not started</div></div></div>
           <div><div class="stat-tile {% if t.awaiting_review %}is-attention{% endif %}"><div class="k">Awaiting review</div><div class="v">{{ t.awaiting_review }}</div>
@@ -80,9 +80,10 @@
                 <tr>
                   <td><a href="{{ url_for('v2.admin_list', state=s.state) }}">{{ s.state }}</a></td>
                   <td class="num">{{ s['items'] }}</td>
-                  <td><div class="bar" title="{{ s.complete }} complete, {{ s.in_progress }} in progress, {{ s.not_started }} not started">
+                  <td>{% if s['items'] %}<div class="bar" title="{{ s.complete }} complete, {{ s.in_progress }} in progress, {{ s.not_started }} not started">
                     <span class="c" style="width:{{ (100 * s.complete / s['items']) | round(1) }}%"></span>
-                    <span class="p" style="width:{{ (100 * s.in_progress / s['items']) | round(1) }}%"></span></div></td>
+                    <span class="p" style="width:{{ (100 * s.in_progress / s['items']) | round(1) }}%"></span></div>
+                    {% else %}<a class="is-size-7" href="{{ url_for('v2.new_item', state=s.state) }}">+ New item</a>{% endif %}</td>
                   <td class="num">{{ s.translated_prompt }}</td>
                   <td class="num">{{ s.reviewed }}</td>
                   <td class="num">{{ s.accepted }}</td>

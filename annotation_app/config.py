@@ -6,13 +6,24 @@ BASE_DIR = Path(__file__).resolve().parent
 
 DATA_FILE = BASE_DIR / "static" / "annotations.jsonl"
 
+# All 28 states and 8 union territories. Region is the v1 grouping (the Northeast
+# states sit under "East"; v2 derives its own "Northeast" zone from the state).
 REGION_STATE_MAP = {
-    "East": ["West Bengal", "Arunachal Pradesh", "Assam", "Jharkhand", "Manipur", "Meghalaya", "Mizoram", "Nagaland", "Odisha", "Sikkim", "Tripura"],
-    "North": ["Uttar Pradesh", "Bihar", "Haryana", "Himachal Pradesh", "Punjab", "Rajasthan", "Uttarakhand", "Jammu and Kashmir", "Ladakh"],
-	"Central": ["Madhya Pradesh", "Chhattisgarh"],
-    "South": ["Andhra Pradesh", "Telangana", "Karnataka", "Kerala", "Tamil Nadu"],
-    "West": ["Maharashtra", "Gujarat", "Goa"]
+    "East": ["West Bengal", "Arunachal Pradesh", "Assam", "Jharkhand", "Manipur", "Meghalaya", "Mizoram", "Nagaland", "Odisha", "Sikkim", "Tripura", "Andaman and Nicobar Islands"],
+    "North": ["Uttar Pradesh", "Bihar", "Haryana", "Himachal Pradesh", "Punjab", "Rajasthan", "Uttarakhand", "Jammu and Kashmir", "Ladakh", "Delhi", "Chandigarh"],
+    "Central": ["Madhya Pradesh", "Chhattisgarh"],
+    "South": ["Andhra Pradesh", "Telangana", "Karnataka", "Kerala", "Tamil Nadu", "Puducherry", "Lakshadweep"],
+    "West": ["Maharashtra", "Gujarat", "Goa", "Dadra and Nagar Haveli and Daman and Diu"]
 }
+
+ALL_STATES = sorted(s for states in REGION_STATE_MAP.values() for s in states)
+
+
+def region_for_state(state):
+    for region, states in REGION_STATE_MAP.items():
+        if state in states:
+            return region
+    return None
 
 # Update for pythonanywhere
 # Update this list whenever new annotators are onboarded and should be highlighted in admin.

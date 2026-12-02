@@ -15,11 +15,15 @@ V2_DEBUG_MODEL_NAMES = True
 # Official language(s) per state. The first entry is the default; when a state
 # has several, the annotator picks one on the form.
 STATE_LANGUAGES = {
+    "Andaman and Nicobar Islands": ["Hindi", "Bengali", "Tamil"],
     "Andhra Pradesh": ["Telugu"],
     "Arunachal Pradesh": ["English"],
     "Assam": ["Assamese"],
     "Bihar": ["Hindi"],
+    "Chandigarh": ["Punjabi", "Hindi"],
     "Chhattisgarh": ["Hindi"],
+    "Dadra and Nagar Haveli and Daman and Diu": ["Gujarati", "Hindi", "Marathi"],
+    "Delhi": ["Hindi", "Punjabi", "Urdu"],
     "Goa": ["Konkani"],
     "Gujarat": ["Gujarati"],
     "Haryana": ["Hindi"],
@@ -28,7 +32,8 @@ STATE_LANGUAGES = {
     "Jharkhand": ["Hindi"],
     "Karnataka": ["Kannada"],
     "Kerala": ["Malayalam"],
-    "Ladakh": ["Hindi"],
+    "Ladakh": ["Hindi", "Urdu", "Bhoti", "Purgi"],
+    "Lakshadweep": ["Malayalam"],
     "Madhya Pradesh": ["Hindi"],
     "Maharashtra": ["Marathi"],
     "Manipur": ["Manipuri (Meitei)"],
@@ -36,6 +41,7 @@ STATE_LANGUAGES = {
     "Mizoram": ["Mizo"],
     "Nagaland": ["English"],
     "Odisha": ["Odia"],
+    "Puducherry": ["Tamil", "Malayalam", "Telugu"],
     "Punjab": ["Punjabi"],
     "Rajasthan": ["Hindi"],
     "Sikkim": ["Nepali"],

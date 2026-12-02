@@ -8,7 +8,8 @@ from flask import Blueprint, Response, abort, jsonify, redirect, render_template
 
 import v2_admin
 import v2_store
-from v2_config import V2_DB_PATH, V2_DEBUG_MODEL_NAMES, languages_for
+from config import ALL_STATES
+from v2_config import STATE_LANGUAGES, V2_DB_PATH, V2_DEBUG_MODEL_NAMES, languages_for
 
 v2_bp = Blueprint("v2", __name__, url_prefix="/v2")
 
@@ -88,7 +89,7 @@ def queue(conn):
     open_items = [i for i in items if i["assignee_id"] is None]
     return render_template("v2/queue.html", mine=mine, open_items=open_items,
                            others=[i for i in items if i["assignee_id"] not in (None, person)],
-                           state=state, states=v2_store.states_with_items(conn),
+                           state=state, states=ALL_STATES,
                            creator=creator, creators=v2_store.creators(conn, state),
                            n_slots=len(v2_store.slots(conn)), db_path=V2_DB_PATH, is_admin=is_admin,
                            user_state=user.get("state"))
@@ -98,18 +99,24 @@ def queue(conn):
 @v2_required
 def new_item(conn):
     user = _user()
+
+    def page(form, error=None):
+        state = v2_store.new_item_state(user, form.get("state") or request.args.get("state"))
+        return render_template("v2/annotate.html", item=None, error=error, form=form,
+                               slots=v2_store.slots(conn), editable=True, user=user,
+                               new_state=state, languages=languages_for(state),
+                               all_states=ALL_STATES if user.get("role") == "admin" else None,
+                               state_languages=STATE_LANGUAGES)
+
     if request.method == "POST":
         try:
             item_id = v2_store.save_item(conn, request.form, user)
         except ValueError as e:
-            return render_template("v2/annotate.html", item=None, error=str(e), form=request.form,
-                                   slots=v2_store.slots(conn), editable=True,
-                                   languages=languages_for(request.form.get("state") or user.get("state")),
-                                   user=user), 400
-        _embed_new_prompt(item_id, request.form.get("state") or user.get("state"), request.form.get("base_prompt"))
+            return page(request.form, str(e)), 400
+        _embed_new_prompt(item_id, v2_store.new_item_state(user, request.form.get("state")),
+                          request.form.get("base_prompt"))
         return redirect(url_for("v2.edit_item", item_id=item_id, saved=1))
-    return render_template("v2/annotate.html", item=None, form={}, slots=v2_store.slots(conn), editable=True,
-                           languages=languages_for(user.get("state")), user=user)
+    return page({})
 
 
 @v2_bp.route("/annotate/<item_id>", methods=["GET", "POST"])
@@ -191,7 +198,7 @@ def admin_list(conn):
     page = min(page, pages)
     page_rows = filtered[(page - 1) * ADMIN_PAGE_SIZE: page * ADMIN_PAGE_SIZE]
     creators, assignees = v2_admin.people_options(rows)
-    states = sorted({r["state"] for r in rows})
+    states = ALL_STATES
     return render_template(
         "v2/admin_list.html", rows=page_rows, filters=filters, summary=v2_admin.summary(filtered),
         dashboard=v2_admin.dashboard(conn, rows), states=states, creators=creators, assignees=assignees,

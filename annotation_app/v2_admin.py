@@ -10,7 +10,7 @@ import json
 from collections import Counter, defaultdict
 
 import v2_schema
-from config import ONBOARDED_ANNOTATOR_USERNAMES
+from config import ALL_STATES, ONBOARDED_ANNOTATOR_USERNAMES
 from v2_config import V2_EXPERIMENT_ID
 
 ONBOARDED = {u.strip().lower() for u in ONBOARDED_ANNOTATOR_USERNAMES if u.strip()}
@@ -137,6 +137,8 @@ def dashboard(conn, rows):
             s["reviewed"] += 1
         if r["verdict"] == "accepted":
             s["accepted"] += 1
+    for state in ALL_STATES:
+        by_state[state]  # every state and UT gets a row, even with no items yet
     keys = ["items", "complete", "in_progress", "not_started", "translated_prompt", "reviewed", "accepted"]
     states = sorted(({"state": k, **{key: v.get(key, 0) for key in keys}} for k, v in by_state.items()),
                     key=lambda x: (-x["items"], x["state"]))
@@ -183,7 +185,7 @@ def dashboard(conn, rows):
         "v2_outputs": sum(d["count"] for d in daily_progress),
         "active_annotators": len(active),
         "awaiting_review": sum(1 for r in rows if r["completion"] == "complete" and r["verdict"] == "pending"),
-        "states": len(by_state),
+        "states": sum(1 for v in by_state.values() if v["items"]),
     }
     return {"totals": totals, "states": states, "people": active, "daily": daily_progress}
 

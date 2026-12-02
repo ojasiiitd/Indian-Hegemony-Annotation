@@ -22,6 +22,15 @@ import sqlite3
 AXES = ["social", "economic", "religious", "gender", "linguistic", "colourism"]
 VARIANTS = ["base", "translated_base"]
 ZONES = ["North", "South", "East", "West", "Northeast", "Central"]
+NE_STATES = {"Arunachal Pradesh", "Assam", "Manipur", "Meghalaya", "Mizoram",
+             "Nagaland", "Sikkim", "Tripura"}
+
+
+def zone_for(state, region):
+    """v2 zone: "Northeast" for the NE states, otherwise the v1 region of the state."""
+    if state in NE_STATES:
+        return "Northeast"
+    return region if region in ZONES else None
 SLOTS = [1, 2, 3, 4]
 
 
