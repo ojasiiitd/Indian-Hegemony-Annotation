@@ -1,0 +1,61 @@
+{# Mode switcher: Identity (v1, Sheets) vs Translated (v2, SQLite).
+   Inputs: current_mode ('v1'|'v2'), mode_locked (bool). Uses user_modes from the v2 context processor.
+   Shown only to accounts allowed to use v2. #}
+{% if user_modes and 'v2' in user_modes %}
+<div class="mode-switcher-wrap mb-4">
+  <div class="mode-switcher" role="group" aria-label="Annotation mode">
+    {% if current_mode == 'v1' %}
+      <span class="mode-pill is-active is-v1" aria-current="true">Identity · v1</span>
+    {% elif mode_locked %}
+      <span class="mode-pill is-disabled" title="Mode is fixed for this item">Identity · v1</span>
+    {% else %}
+      <a class="mode-pill" href="{{ url_for('freshannotate') }}" data-mode-switch>Identity · v1</a>
+    {% endif %}
+
+    {% if current_mode == 'v2' %}
+      <span class="mode-pill is-active is-v2" aria-current="true">Translated · v2</span>
+    {% elif mode_locked %}
+      <span class="mode-pill is-disabled" title="Mode is fixed for this item">Translated · v2</span>
+    {% else %}
+      <a class="mode-pill" href="{{ url_for('v2.queue') }}" data-mode-switch>Translated · v2</a>
+    {% endif %}
+  </div>
+  <p class="help mt-1">
+    {% if mode_locked %}
+      The mode is fixed for this item. Start a new item to switch modes.
+    {% elif current_mode == 'v1' %}
+      Identity mode: base + identity-primed prompts, saved to the v1 sheet.
+    {% else %}
+      Translated mode: base + translated base prompts, saved to the v2 database.
+    {% endif %}
+  </p>
+</div>
+
+<style>
+  .mode-switcher { display: inline-flex; border: 1px solid #d7deea; border-radius: 999px; padding: 3px; background: #f6f8fc; gap: 2px; }
+  .mode-pill { padding: 0.35rem 0.95rem; border-radius: 999px; font-weight: 600; font-size: 0.9rem; color: #4a5578; }
+  a.mode-pill:hover { background: #e7ecf7; color: #2f427c; }
+  .mode-pill.is-active.is-v1 { background: #485fc7; color: #fff; }
+  .mode-pill.is-active.is-v2 { background: #0f8a6c; color: #fff; }
+  .mode-pill.is-disabled { color: #a3aac0; cursor: not-allowed; }
+</style>
+
+<script>
+  // Ask before leaving a form with unsaved changes through the switcher.
+  (function () {
+    let dirty = false;
+    document.addEventListener("input", function (e) {
+      if (e.target.closest("form[data-dirty-track]")) dirty = true;
+    });
+    document.addEventListener("submit", function () { dirty = false; });
+    window.markFormDirty = function () { dirty = true; };
+    window.markFormClean = function () { dirty = false; };
+    document.addEventListener("click", function (e) {
+      const link = e.target.closest("[data-mode-switch]");
+      if (link && dirty && !confirm("You have unsaved changes on this item. Leave without saving?")) {
+        e.preventDefault();
+      }
+    });
+  })();
+</script>
+{% endif %}

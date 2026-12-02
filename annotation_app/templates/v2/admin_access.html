@@ -1,0 +1,34 @@
+{% extends "layout/base.html" %}
+{% block title %}Mode access · v2{% endblock %}
+
+{% block content %}
+<section class="section pt-1">
+  <div class="container">
+    <div class="card mb-5"><div class="card-content">
+      <h1 class="title is-4">Who can use which mode</h1>
+      <p class="help">Everyone has both modes by default. Untick a mode here to restrict an annotator. Admin always has both.</p>
+      {% if saved %}<div class="notification is-success is-light mt-3">Saved.</div>{% endif %}
+    </div></div>
+
+    <div class="card"><div class="card-content">
+      <table class="table is-fullwidth is-narrow is-hoverable">
+        <thead><tr><th>Login</th><th>State</th><th>Identity · v1</th><th>Translated · v2</th><th></th></tr></thead>
+        <tbody>
+          {% for l in logins %}
+          {% set modes = l.allowed_modes.split(',') %}
+          {% set fid = "access_" ~ loop.index %}
+          <tr>
+            <td>{{ l.username }}
+              <form method="POST" id="{{ fid }}"><input type="hidden" name="username" value="{{ l.username }}"></form></td>
+            <td>{{ l.state or "—" }}</td>
+            <td><input type="checkbox" form="{{ fid }}" name="modes" value="v1" {% if 'v1' in modes %}checked{% endif %}></td>
+            <td><input type="checkbox" form="{{ fid }}" name="modes" value="v2" {% if 'v2' in modes %}checked{% endif %}></td>
+            <td><button class="button is-small is-link is-light" type="submit" form="{{ fid }}">Save</button></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div></div>
+  </div>
+</section>
+{% endblock %}

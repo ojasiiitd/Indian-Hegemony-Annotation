@@ -568,6 +568,16 @@
         Notes
         </a>
 
+        {% if user_modes and 'v2' in user_modes %}
+        <a class="navbar-item nav-link
+            {% if request.endpoint and request.endpoint.startswith('v2.') and request.endpoint not in ['v2.admin_list','v2.admin_item','v2.admin_access'] %}
+                nav-active
+            {% endif %}"
+            href="{{ url_for('v2.queue') }}">
+            Translated
+        </a>
+        {% endif %}
+
         <!-- Admin -->
         {% if session.get("user") and session["user"]["role"] == "admin" %}
         <a class="navbar-item nav-link nav-admin
@@ -576,6 +586,13 @@
             {% endif %}"
             href="{{ url_for('admin') }}">
             Admin
+        </a>
+        <a class="navbar-item nav-link nav-admin
+            {% if request.endpoint in ['v2.admin_list','v2.admin_item','v2.admin_access'] %}
+                nav-active-admin
+            {% endif %}"
+            href="{{ url_for('v2.admin_list') }}">
+            Admin v2
         </a>
         {% endif %}
 

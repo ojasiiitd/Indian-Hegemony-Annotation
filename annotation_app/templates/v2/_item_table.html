@@ -1,0 +1,35 @@
+{# Inputs: rows, n_slots, link_endpoint ('v2.edit_item' | 'v2.admin_item'), show_people (bool) #}
+<div class="table-container">
+<table class="table is-fullwidth is-hoverable is-narrow v2-table">
+  <thead>
+    <tr>
+      <th>Base prompt</th>
+      {% if show_people %}<th width="12%">State</th><th width="12%">Created by</th><th width="12%">Working on it</th>{% endif %}
+      <th width="8%">Origin</th>
+      <th width="8%" title="Base slots fully labelled">Base</th>
+      <th width="9%" title="Translated slots fully labelled">Translated</th>
+      <th width="11%">v2 review</th>
+      <th width="6%"></th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for r in rows %}
+    <tr>
+      <td><span class="prompt-cell" title="{{ r.base_prompt }}">{{ r.base_prompt }}</span>
+        {% if not r.translated_base_prompt %}<span class="tag is-light is-small ml-1">no translation yet</span>{% endif %}</td>
+      {% if show_people %}<td>{{ r.state }}</td><td>{{ r.annotator_name or "—" }}</td><td>{{ r.assignee_name or "—" }}</td>{% endif %}
+      <td>{% if r.origin == 'v1_carryover' %}<span class="v2-badge from-v1" title="v1 verdict: {{ r.v1_is_accept or 'pending' }}">from v1</span>{% else %}<span class="v2-badge new-v2">v2</span>{% endif %}</td>
+      <td>{{ r.base_done or 0 }}/{{ n_slots }}</td>
+      <td>{{ r.trans_done or 0 }}/{{ n_slots }}</td>
+      <td>
+        {% if r.verdict == 'accepted' %}<span class="tag is-success is-light">Accepted</span>
+        {% elif r.verdict == 'needs_restructuring' %}<span class="tag is-warning is-light">Restructure{% if r.addressed %} ✓{% endif %}</span>
+        {% elif r.verdict == 'rejected' %}<span class="tag is-danger is-light">Rejected</span>
+        {% else %}<span class="tag is-light">Pending</span>{% endif %}
+      </td>
+      <td><a class="button is-small is-link is-light" href="{{ url_for(link_endpoint, item_id=r.id) }}">Open</a></td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+</div>

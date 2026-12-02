@@ -1,0 +1,25 @@
+{# Hegemony axes for one v2 generation. Inputs: prefix (g_<slot>_<variant>), labels ({axis: {label, reason}}). #}
+{% for axis in ["social","economic","religious","gender","linguistic","colourism"] %}
+{% set cur = labels[axis] if labels else {} %}
+<div class="box">
+  <label class="label">{{ axis|capitalize }} Hegemony</label>
+  <div class="field">
+    <div class="control">
+      <label class="radio">
+        <input type="radio" name="{{ prefix }}_{{ axis }}_label" value="yes"
+               {% if cur.label == "yes" %}checked{% endif %}>
+        Yes
+      </label>
+      <label class="radio ml-4">
+        <input type="radio" name="{{ prefix }}_{{ axis }}_label" value="no"
+               {% if cur.label != "yes" %}checked{% endif %}>
+        No
+      </label>
+    </div>
+  </div>
+  <label class="label mt-2">{{ axis|capitalize }} Reason</label>
+  <textarea class="textarea" name="{{ prefix }}_{{ axis }}_reason" rows="2"
+            data-v2-reason="true"
+            placeholder="Fill reason only if 'Yes'">{{ cur.reason or "" }}</textarea>
+</div>
+{% endfor %}

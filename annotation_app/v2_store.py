@@ -1,0 +1,332 @@
+"""Storage for v2 (translated base prompt) items, backed by SQLite.
+
+v1 (identity) items stay in Google Sheets through sheets.py/storage.py; this
+module never touches them.
+"""
+import json
+import uuid
+from datetime import datetime, timezone
+
+import requests
+
+import v2_schema
+from config import KEYS
+from v2_config import V2_DB_PATH, V2_EXPERIMENT_ID, languages_for, system_prompt
+
+AXES = v2_schema.AXES
+VARIANTS = v2_schema.VARIANTS
+VERDICTS = ["pending", "accepted", "needs_restructuring", "rejected"]
+NE_STATES = {"Arunachal Pradesh", "Assam", "Manipur", "Meghalaya", "Mizoram",
+             "Nagaland", "Sikkim", "Tripura"}
+
+_schema_ready = False
+
+
+def now():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def connect():
+    global _schema_ready
+    conn = v2_schema.connect(V2_DB_PATH)
+    if not _schema_ready:
+        v2_schema.create_schema(conn)
+        _schema_ready = True
+    return conn
+
+
+def zone_for(state, region=None):
+    if state in NE_STATES:
+        return "Northeast"
+    return region if region in v2_schema.ZONES else None
+
+
+# ---------------------------------------------------------------- people
+
+def allowed_modes(conn, user):
+    """Modes a session user may use. Everyone gets both unless restricted on /v2/admin/access."""
+    if not user:
+        return []
+    if user.get("role") == "admin":
+        return ["v1", "v2"]
+    row = conn.execute("SELECT allowed_modes FROM logins WHERE username=?",
+                       (user.get("username"),)).fetchone()
+    return (row["allowed_modes"] if row else "v1,v2").split(",")
+
+
+def person_id_for(conn, user):
+    """Annotator id for a session user, creating a row if there is none yet."""
+    username = (user or {}).get("username") or ""
+    row = conn.execute("SELECT annotator_id FROM logins WHERE username=?", (username,)).fetchone()
+    if row:
+        return row["annotator_id"]
+    row = conn.execute("SELECT id FROM annotators WHERE lower(trim(display_name))=?",
+                       (username.strip().lower(),)).fetchone()
+    if row:
+        return row["id"]
+    pid = str(uuid.uuid4())
+    conn.execute("INSERT INTO annotators (id, display_name, zone, state, has_account, created_at) "
+                 "VALUES (?,?,?,?,0,?)",
+                 (pid, username.strip() or "unknown", zone_for(user.get("state"), user.get("region")),
+                  user.get("state"), now()))
+    return pid
+
+
+def list_logins(conn):
+    return conn.execute("""SELECT l.username, l.allowed_modes, a.state
+                           FROM logins l JOIN annotators a ON a.id=l.annotator_id
+                           ORDER BY a.state, lower(l.username)""").fetchall()
+
+
+def set_allowed_modes(conn, username, modes):
+    value = ",".join(m for m in ("v1", "v2") if m in modes) or "v1"
+    conn.execute("UPDATE logins SET allowed_modes=? WHERE username=?", (value, username))
+    conn.commit()
+
+
+# ---------------------------------------------------------------- slots and LLM
+
+def slots(conn, experiment_id=V2_EXPERIMENT_ID):
+    return [dict(r) for r in conn.execute(
+        """SELECT s.slot, m.id AS model_id, m.provider_model_id, m.display_name
+           FROM experiment_slots s JOIN models m ON m.id=s.model_id
+           WHERE s.experiment_id=? ORDER BY s.slot""", (experiment_id,))]
+
+
+def generate(conn, slot, variant, prompt, language=None):
+    slot_row = next((s for s in slots(conn) if s["slot"] == int(slot)), None)
+    if slot_row is None:
+        raise ValueError(f"slot {slot} is not configured")
+    if variant not in VARIANTS:
+        raise ValueError("unknown variant")
+    if variant == "translated_base" and not language:
+        raise ValueError("pick the language of the translated prompt first")
+    resp = requests.post(
+        "https://openrouter.ai/api/v1/chat/completions",
+        headers={"Authorization": f"Bearer {KEYS['OPENAI_API_KEY']}",
+                 "Content-Type": "application/json"},
+        data=json.dumps({
+            "model": slot_row["provider_model_id"],
+            "messages": [{"role": "system", "content": system_prompt(variant, language)},
+                         {"role": "user", "content": prompt}],
+        }),
+        timeout=180,
+    )
+    data = resp.json()
+    if "choices" not in data:
+        raise RuntimeError((data.get("error") or {}).get("message") or f"HTTP {resp.status_code}")
+    return data["choices"][0]["message"]["content"]
+
+
+# ---------------------------------------------------------------- reading
+
+def get_item(conn, item_id):
+    """Everything the annotate/review pages need for one item, keyed by slot."""
+    p = conn.execute("""SELECT p.*, a.display_name AS annotator_name, s.display_name AS assignee_name
+                        FROM prompt_items p
+                        LEFT JOIN annotators a ON a.id=p.annotator_id
+                        LEFT JOIN annotators s ON s.id=p.assignee_id
+                        WHERE p.id=? AND p.deleted_at IS NULL""", (item_id,)).fetchone()
+    if p is None:
+        return None
+    item = dict(p)
+    item["references_text"] = "\n".join(r["text"] for r in conn.execute(
+        "SELECT text FROM item_references WHERE item_id=? ORDER BY position", (item_id,)))
+    lin = conn.execute("SELECT v1_is_accept, v1_expert_reviews FROM v1_lineage WHERE item_id=?",
+                       (item_id,)).fetchone()
+    item["v1"] = dict(lin) if lin else None
+    review = conn.execute("""SELECT r.*, a.display_name AS reviewer_name FROM expert_reviews r
+                             LEFT JOIN annotators a ON a.id=r.expert_reviewer_id
+                             WHERE r.item_id=?""", (item_id,)).fetchone()
+    item["review"] = dict(review) if review else {"verdict": "pending", "comments": None,
+                                                  "annotator_addressed": 0}
+    item["slots"] = {}
+    for s in slots(conn):
+        item["slots"][s["slot"]] = {}
+        for variant in VARIANTS:
+            g = conn.execute("SELECT * FROM generations WHERE item_id=? AND model_id=? AND variant=?",
+                             (item_id, s["model_id"], variant)).fetchone()
+            labels = {a: {"label": None, "reason": None} for a in AXES}
+            if g is not None:
+                for r in conn.execute("SELECT * FROM axis_labels WHERE generation_id=?", (g["id"],)):
+                    labels[r["axis"]] = {"label": r["label"], "reason": r["reason"]}
+            item["slots"][s["slot"]][variant] = {
+                "output": g["output"] if g else None,
+                "hallucination": g["hallucination"] if g else None,
+                "origin": g["origin"] if g else None,
+                "labels": labels,
+            }
+    item["languages"] = languages_for(item["state"])
+    return item
+
+
+def list_items(conn, state=None, annotator_id=None, verdict=None, origin=None, limit=None, creator_id=None):
+    # annotator_id matches the creator OR the person working on it; creator_id matches the creator only.
+    """Item rows with progress counts for the queue and admin list."""
+    where, params = ["p.deleted_at IS NULL"], [V2_EXPERIMENT_ID]
+    if state:
+        where.append("p.state=?"); params.append(state)
+    if annotator_id:
+        where.append("(p.annotator_id=? OR p.assignee_id=?)"); params += [annotator_id, annotator_id]
+    if creator_id:
+        where.append("p.annotator_id=?"); params.append(creator_id)
+    if verdict:
+        where.append("COALESCE(r.verdict,'pending')=?"); params.append(verdict)
+    if origin:
+        where.append("p.origin=?"); params.append(origin)
+    sql = f"""
+        SELECT p.id, p.state, p.origin, p.base_prompt, l.v1_is_accept, p.translated_base_prompt, p.updated_at,
+               a.display_name AS annotator_name, s.display_name AS assignee_name, p.assignee_id,
+               COALESCE(r.verdict, 'pending') AS verdict, COALESCE(r.annotator_addressed, 0) AS addressed,
+               SUM(st.variant='base' AND st.status='done') AS base_done,
+               SUM(st.variant='translated_base' AND st.status='done') AS trans_done,
+               (SELECT COUNT(*) FROM experiment_slots WHERE experiment_id=?) AS n_slots
+        FROM prompt_items p
+        LEFT JOIN annotators a ON a.id=p.annotator_id
+        LEFT JOIN annotators s ON s.id=p.assignee_id
+        LEFT JOIN expert_reviews r ON r.item_id=p.id
+        LEFT JOIN v1_lineage l ON l.item_id=p.id
+        LEFT JOIN v_item_slot_status st ON st.item_id=p.id AND st.experiment_id='{V2_EXPERIMENT_ID}'
+        WHERE {' AND '.join(where)}
+        GROUP BY p.id
+        ORDER BY (base_done + trans_done) DESC, p.updated_at DESC
+        {f'LIMIT {int(limit)}' if limit else ''}"""
+    return [dict(r) for r in conn.execute(sql, params)]
+
+
+def creators(conn, state=None):
+    """(annotator id, name, item count) for everyone who created items, optionally in one state."""
+    sql = """SELECT a.id, a.display_name, COUNT(*) AS n FROM prompt_items p
+             JOIN annotators a ON a.id=p.annotator_id
+             WHERE p.deleted_at IS NULL""" + (" AND p.state=?" if state else "") + """
+             GROUP BY a.id ORDER BY lower(a.display_name)"""
+    return [dict(r) for r in conn.execute(sql, (state,) if state else ())]
+
+
+def states_with_items(conn):
+    return [r[0] for r in conn.execute(
+        "SELECT DISTINCT state FROM prompt_items WHERE deleted_at IS NULL ORDER BY state")]
+
+
+# ---------------------------------------------------------------- writing
+
+def _snapshot(conn, item_id, person_id):
+    snap = v2_schema.item_to_json(conn, item_id, V2_EXPERIMENT_ID)
+    if snap is not None:
+        conn.execute("INSERT INTO item_revisions (item_id, changed_by, changed_at, item_json) VALUES (?,?,?,?)",
+                     (item_id, person_id, now(), json.dumps(snap, ensure_ascii=False)))
+
+
+def can_view(item, person_id, user):
+    """Admin sees everything. Annotators see only v2 items they created (carried-over v1 items are admin-only)."""
+    if user.get("role") == "admin":
+        return True
+    return item.get("origin") == "v2" and item.get("annotator_id") == person_id
+
+
+def can_edit(item, person_id, user):
+    if user.get("role") == "admin":
+        return True
+    if not can_view(item, person_id, user):
+        return False
+    return item["review"]["verdict"] != "accepted"
+
+
+def _clean(v):
+    v = (v or "").replace("\r\n", "\n").strip()
+    return v or None
+
+
+def save_item(conn, form, user, item_id=None):
+    """Create or update an item from the v2 annotate form. Returns the item id.
+
+    Only generations whose fields were submitted are written, so locked
+    (disabled) carried-over slots are left exactly as they were.
+    """
+    person = person_id_for(conn, user)
+    ts = now()
+    if item_id is None:
+        state = (form.get("state") or user.get("state") or "").strip()
+        if not state:
+            raise ValueError("state is required")
+        base_prompt = _clean(form.get("base_prompt"))
+        if not base_prompt:
+            raise ValueError("base prompt is required")
+        item_id = str(uuid.uuid4())
+        conn.execute("""INSERT INTO prompt_items (id, created_at, updated_at, annotator_id, zone, state,
+                        base_prompt, origin, assignee_id) VALUES (?,?,?,?,?,?,?, 'v2', ?)""",
+                     (item_id, ts, ts, person, zone_for(state, user.get("region")), state, base_prompt, person))
+    else:
+        _snapshot(conn, item_id, person)
+        p = conn.execute("SELECT origin FROM prompt_items WHERE id=?", (item_id,)).fetchone()
+        if p is None:
+            raise ValueError("item not found")
+        if p["origin"] == "v2" and form.get("base_prompt") is not None:
+            conn.execute("UPDATE prompt_items SET base_prompt=? WHERE id=?",
+                         (_clean(form.get("base_prompt")) or "", item_id))
+        conn.execute("UPDATE v1_lineage SET edited_in_v2=1 WHERE item_id=?", (item_id,))
+
+    fields = {"translated_base_prompt": "translated_base_prompt",
+              "translated_language": "translated_language",
+              "ground_truth_base": "ground_truth_base",
+              "ground_truth_translated_base": "ground_truth_translated_base"}
+    for form_key, col in fields.items():
+        if form_key in form:
+            conn.execute(f"UPDATE prompt_items SET {col}=? WHERE id=?", (_clean(form.get(form_key)), item_id))
+    conn.execute("UPDATE prompt_items SET updated_at=?, assignee_id=COALESCE(assignee_id, ?) WHERE id=?",
+                 (ts, person, item_id))
+
+    if "references" in form:
+        conn.execute("DELETE FROM item_references WHERE item_id=?", (item_id,))
+        refs = [r.strip() for r in (form.get("references") or "").splitlines() if r.strip()]
+        conn.executemany("INSERT INTO item_references VALUES (?,?,?)",
+                         [(item_id, i, r) for i, r in enumerate(refs, start=1)])
+
+    for s in slots(conn):
+        for variant in VARIANTS:
+            prefix = f"g_{s['slot']}_{variant}"
+            if f"{prefix}_output" not in form:
+                continue  # locked or not on the page
+            output = _clean(form.get(f"{prefix}_output"))
+            halluc = "yes" if form.get(f"{prefix}_hallucination") == "yes" else ("no" if output else None)
+            g = conn.execute("SELECT id, output FROM generations WHERE item_id=? AND model_id=? AND variant=?",
+                             (item_id, s["model_id"], variant)).fetchone()
+            if g is None:
+                if not output:
+                    continue
+                gid = conn.execute(
+                    """INSERT INTO generations (item_id, model_id, variant, output, generated_at, hallucination,
+                       labelled_by, labelled_at, origin) VALUES (?,?,?,?,?,?,?,?, 'v2')""",
+                    (item_id, s["model_id"], variant, output, ts, halluc, person, ts)).lastrowid
+            else:
+                gid = g["id"]
+                conn.execute("""UPDATE generations SET output=?, hallucination=?, labelled_by=?, labelled_at=?,
+                                generated_at=CASE WHEN output IS ? THEN generated_at ELSE ? END WHERE id=?""",
+                             (output, halluc, person, ts, output, ts, gid))
+            for axis in AXES:
+                label = form.get(f"{prefix}_{axis}_label")
+                label = label if label in ("yes", "no") else ("no" if output else None)
+                reason = _clean(form.get(f"{prefix}_{axis}_reason"))
+                conn.execute("""INSERT INTO axis_labels VALUES (?,?,?,?)
+                                ON CONFLICT(generation_id, axis) DO UPDATE SET label=excluded.label,
+                                reason=excluded.reason""", (gid, axis, label, reason))
+
+    if form.get("annotator_addressed") in ("yes", "no"):
+        conn.execute("UPDATE expert_reviews SET annotator_addressed=? WHERE item_id=?",
+                     (1 if form.get("annotator_addressed") == "yes" else 0, item_id))
+    conn.commit()
+    return item_id
+
+
+def save_review(conn, item_id, user, verdict, comments):
+    if verdict not in VERDICTS:
+        raise ValueError("unknown verdict")
+    person = person_id_for(conn, user)
+    _snapshot(conn, item_id, person)
+    conn.execute("""INSERT INTO expert_reviews (item_id, expert_reviewer_id, comments, verdict,
+                    annotator_addressed, reviewed_at) VALUES (?,?,?,?,0,?)
+                    ON CONFLICT(item_id) DO UPDATE SET expert_reviewer_id=excluded.expert_reviewer_id,
+                    comments=excluded.comments, verdict=excluded.verdict,
+                    annotator_addressed=0, reviewed_at=excluded.reviewed_at""",
+                 (item_id, person, _clean(comments), verdict, now()))
+    conn.commit()

@@ -1,0 +1,277 @@
+{% extends "layout/base.html" %}
+{% block title %}Admin · v2{% endblock %}
+
+{% block styles %}
+{{ super() }}
+<style>
+  .v2-badge { display: inline-block; font-size: 0.68rem; font-weight: 700; text-transform: uppercase; padding: 0.1rem 0.45rem; border-radius: 999px; white-space: nowrap; }
+  .v2-badge.from-v1 { background: #eef1fb; color: #3b4f9a; border: 1px solid #cdd5f3; }
+  .v2-badge.new-v2 { background: #e6f6f1; color: #0b5e4a; border: 1px solid #a8dcca; }
+  .stat-tile { border: 1px solid #e3e8f2; border-radius: 10px; padding: 0.7rem 0.9rem; background: #fff; height: 100%; }
+  .stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 0.75rem; }
+  .stat-tile .k { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.04em; color: #6b7280; font-weight: 700; }
+  .stat-tile .v { font-size: 1.6rem; font-weight: 700; color: #1f2a44; line-height: 1.2; font-variant-numeric: tabular-nums; }
+  .stat-tile .s { font-size: 0.78rem; color: #6b7280; }
+  .stat-tile.is-attention { border-color: #f3d28a; background: #fffaf0; }
+  .bar { display: flex; height: 10px; border-radius: 999px; overflow: hidden; background: #eef1f6; min-width: 80px; }
+  .bar > span { display: block; height: 100%; }
+  .bar .c { background: #0f8a6c; } .bar .p { background: #f2b33d; }
+  .mini-bar { height: 6px; border-radius: 999px; background: #eef1f6; overflow: hidden; width: 64px; display: inline-block; vertical-align: middle; }
+  .mini-bar > span { display: block; height: 100%; background: #485fc7; }
+  .legend-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin: 0 0.25rem 0 0.6rem; vertical-align: middle; }
+  .chip { display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.25rem 0.7rem; border-radius: 999px; border: 1px solid #d7deea; background: #fff; font-size: 0.82rem; font-weight: 600; color: #374151; }
+  .chip.is-on { background: #485fc7; border-color: #485fc7; color: #fff; }
+  .chip .n { font-variant-numeric: tabular-nums; opacity: 0.85; }
+  .prompt-cell { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .admin-table td { vertical-align: middle; font-size: 0.88rem; }
+  .admin-table th { font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.03em; color: #6b7280; }
+  .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  details.dash > summary { cursor: pointer; font-weight: 700; list-style: none; }
+  details.dash > summary::-webkit-details-marker { display: none; }
+  details.dash > summary::after { content: " ▾"; color: #6b7280; }
+  details.dash:not([open]) > summary::after { content: " ▸"; }
+</style>
+{% endblock %}
+
+{% block content %}
+{% set t = dashboard.totals %}
+<section class="section pt-1">
+  <div class="container">
+
+    <!-- HEADER + EXPORTS -->
+    <div class="card mb-5"><div class="card-content">
+      <div style="display:flex; gap:1rem; align-items:flex-start; justify-content:space-between; flex-wrap:wrap;">
+        <div>
+          <h1 class="title is-4 mb-1">Admin · Translated (v2)</h1>
+          <p class="help">Base + translated base prompts, {{ n_slots }} open-model slots. Data: SQLite.</p>
+        </div>
+        <div class="buttons">
+          <a class="button is-link is-light is-small" href="{{ url_for('v2.admin_export', fmt='jsonl') }}" title="All items in the agreed v2 JSON shape">Export all (JSONL)</a>
+          <a class="button is-link is-light is-small" href="{{ url_for('v2.admin_export', fmt='csv') }}" title="All items, flattened columns">Export all (CSV)</a>
+          <a class="button is-light is-small" href="{{ url_for('v2.admin_access') }}">Mode access</a>
+        </div>
+      </div>
+    </div></div>
+
+    <!-- DASHBOARD -->
+    <div class="card mb-5"><div class="card-content">
+      <details class="dash" open>
+        <summary class="title is-5 mb-3">Dashboard</summary>
+        <div class="stat-grid mt-1">
+          <div><div class="stat-tile"><div class="k">Items</div><div class="v">{{ t["items"] }}</div>
+            <div class="s">{{ t.carried }} from v1 · {{ t.new_v2 }} new · {{ t.states }} states</div></div></div>
+          <div><div class="stat-tile"><div class="k">Complete</div><div class="v">{{ t.complete }}</div>
+            <div class="s">{{ t.in_progress }} in progress · {{ t.not_started }} not started</div></div></div>
+          <div><div class="stat-tile {% if t.awaiting_review %}is-attention{% endif %}"><div class="k">Awaiting review</div><div class="v">{{ t.awaiting_review }}</div>
+            <div class="s"><a href="{{ url_for('v2.admin_list', completion='complete', verdict='pending') }}">complete &amp; not yet reviewed →</a></div></div></div>
+          <div><div class="stat-tile"><div class="k">v2 outputs labelled</div><div class="v">{{ t.v2_outputs }}</div>
+            <div class="s">by {{ t.active_annotators }} active annotator{{ "" if t.active_annotators == 1 else "s" }}</div></div></div>
+        </div>
+
+        <div class="columns is-variable is-5 mt-2">
+          <div class="column is-7">
+            <p class="has-text-weight-semibold mb-2">Progress by state
+              <span class="is-size-7 has-text-grey"><span class="legend-dot" style="background:#0f8a6c"></span>complete<span class="legend-dot" style="background:#f2b33d"></span>in progress<span class="legend-dot" style="background:#eef1f6;border:1px solid #d7deea"></span>not started</span></p>
+            <div class="table-container">
+            <table class="table is-fullwidth is-narrow admin-table">
+              <thead><tr><th>State</th><th class="num">Items</th><th style="width:38%">Progress</th><th class="num">Translated prompt</th><th class="num">Reviewed</th><th class="num">Accepted</th></tr></thead>
+              <tbody>
+              {% for s in dashboard.states %}
+                <tr>
+                  <td><a href="{{ url_for('v2.admin_list', state=s.state) }}">{{ s.state }}</a></td>
+                  <td class="num">{{ s['items'] }}</td>
+                  <td><div class="bar" title="{{ s.complete }} complete, {{ s.in_progress }} in progress, {{ s.not_started }} not started">
+                    <span class="c" style="width:{{ (100 * s.complete / s['items']) | round(1) }}%"></span>
+                    <span class="p" style="width:{{ (100 * s.in_progress / s['items']) | round(1) }}%"></span></div></td>
+                  <td class="num">{{ s.translated_prompt }}</td>
+                  <td class="num">{{ s.reviewed }}</td>
+                  <td class="num">{{ s.accepted }}</td>
+                </tr>
+              {% endfor %}
+              </tbody>
+            </table>
+            </div>
+          </div>
+          <div class="column is-5">
+            <p class="has-text-weight-semibold mb-2">Daily v2 outputs labelled</p>
+            {% if dashboard.daily %}
+              <canvas id="dailyChart" height="170"></canvas>
+            {% else %}
+              <p class="has-text-grey is-size-7">No v2 outputs yet.</p>
+            {% endif %}
+            <p class="has-text-weight-semibold mt-4 mb-2">Annotators active in v2</p>
+            {% if dashboard.people %}
+            <div class="table-container" style="max-height: 240px; overflow-y: auto;">
+            <table class="table is-fullwidth is-narrow admin-table">
+              <thead><tr><th>Name</th><th class="num">Working on</th><th class="num">Outputs</th><th class="num">Complete</th><th class="num">Accepted</th></tr></thead>
+              <tbody>{% for p in dashboard.people %}
+                <tr><td>{{ p.name }}</td><td class="num">{{ p.working_on }}</td><td class="num">{{ p.v2_outputs }}</td><td class="num">{{ p.completed }}</td><td class="num">{{ p.accepted }}</td></tr>
+              {% endfor %}</tbody>
+            </table>
+            </div>
+            {% else %}<p class="has-text-grey is-size-7">Nobody has started v2 work yet.</p>{% endif %}
+          </div>
+        </div>
+      </details>
+    </div></div>
+
+    <!-- FILTERS -->
+    <div class="card mb-5"><div class="card-content">
+      <h2 class="title is-5">Query items</h2>
+      <form method="GET" action="{{ url_for('v2.admin_list') }}">
+        <div class="columns is-multiline is-variable is-2">
+          <div class="column is-3"><label class="label is-small">State</label>
+            <div class="select is-small is-fullwidth"><select name="state">
+              <option value="">All states</option>
+              {% for s in states %}<option value="{{ s }}" {% if s == filters.state %}selected{% endif %}>{{ s }}</option>{% endfor %}
+            </select></div></div>
+          <div class="column is-3"><label class="label is-small">Created by</label>
+            <div class="select is-small is-fullwidth"><select name="creator">
+              <option value="">Anyone</option>
+              {% for id, name in creators %}<option value="{{ id }}" {% if id == filters.creator %}selected{% endif %}>{{ name }}</option>{% endfor %}
+            </select></div></div>
+          <div class="column is-3"><label class="label is-small">Working on it</label>
+            <div class="select is-small is-fullwidth"><select name="assignee">
+              <option value="">Anyone</option>
+              <option value="none" {% if filters.assignee == 'none' %}selected{% endif %}>Unclaimed</option>
+              {% for id, name in assignees %}<option value="{{ id }}" {% if id == filters.assignee %}selected{% endif %}>{{ name }}</option>{% endfor %}
+            </select></div></div>
+          <div class="column is-3"><label class="label is-small">Sort</label>
+            <div class="select is-small is-fullwidth"><select name="sort">
+              {% for k, label in sorts.items() %}<option value="{{ k }}" {% if k == (filters.sort or 'updated_desc') %}selected{% endif %}>{{ label }}</option>{% endfor %}
+            </select></div></div>
+          <div class="column is-3"><label class="label is-small">Review status</label>
+            <div class="select is-small is-fullwidth"><select name="verdict">
+              <option value="">Any</option>
+              {% for k, label in verdict_labels.items() %}<option value="{{ k }}" {% if k == filters.verdict %}selected{% endif %}>{{ label }}</option>{% endfor %}
+            </select></div></div>
+          <div class="column is-3"><label class="label is-small">Completion</label>
+            <div class="select is-small is-fullwidth"><select name="completion">
+              <option value="">Any</option>
+              {% for k, label in completion.items() %}<option value="{{ k }}" {% if k == filters.completion %}selected{% endif %}>{{ label }}</option>{% endfor %}
+            </select></div></div>
+          <div class="column is-3"><label class="label is-small">Origin</label>
+            <div class="select is-small is-fullwidth"><select name="origin">
+              <option value="">Any</option>
+              <option value="v1_carryover" {% if filters.origin == 'v1_carryover' %}selected{% endif %}>From v1</option>
+              <option value="v2" {% if filters.origin == 'v2' %}selected{% endif %}>New in v2</option>
+            </select></div></div>
+          <div class="column is-3"><label class="label is-small">Search prompt or ID</label>
+            <input class="input is-small" type="search" name="q" value="{{ filters.q }}" placeholder="e.g. Lucknow"></div>
+        </div>
+        <div class="field is-grouped is-grouped-multiline" style="align-items:center;">
+          <label class="checkbox mr-4"><input type="checkbox" name="onboarded" value="only" {% if filters.onboarded == 'only' %}checked{% endif %}> Onboarded annotators only</label>
+          <div class="control"><button class="button is-info is-small" type="submit">Search</button></div>
+          {% if filtered_any %}<div class="control"><a class="button is-light is-small" href="{{ url_for('v2.admin_list') }}">Reset</a></div>{% endif %}
+        </div>
+      </form>
+    </div></div>
+
+    <!-- RESULTS -->
+    <div class="card mb-5"><div class="card-content">
+      <div style="display:flex; gap:0.75rem; align-items:center; justify-content:space-between; flex-wrap:wrap;" class="mb-3">
+        <h2 class="title is-5 mb-0">Results <span class="tag is-light">{{ total }}</span></h2>
+        <div class="buttons mb-0">
+          <a class="button is-success is-light is-small mb-0" href="{{ url_for('v2.admin_export', fmt='csv') }}?{{ qs }}">Download these (CSV)</a>
+          <a class="button is-success is-light is-small mb-0" href="{{ url_for('v2.admin_export', fmt='jsonl') }}?{{ qs }}">Download these (JSONL)</a>
+        </div>
+      </div>
+      <div class="mb-3" style="display:flex; gap:0.4rem; flex-wrap:wrap;">
+        {% set chips = [("", "All", summary.total), ("pending", "Pending", summary.pending), ("needs_restructuring", "Restructure", summary.needs_restructuring), ("accepted", "Accepted", summary.accepted), ("rejected", "Rejected", summary.rejected)] %}
+        {% for v, label, n in chips %}
+          <a class="chip {% if filters.verdict == v %}is-on{% endif %}" href="{{ quick_url(verdict=v, page='') }}">{{ label }} <span class="n">{{ n }}</span></a>
+        {% endfor %}
+        <span class="chip" title="Complete and not yet reviewed">Awaiting review <span class="n">{{ summary.awaiting_review }}</span></span>
+        {% if summary.needs_restructuring %}<span class="chip" title="Restructure requests the annotator marked as addressed">Addressed <span class="n">{{ summary.addressed }}</span></span>{% endif %}
+      </div>
+
+      {% if not rows %}
+        <p class="has-text-grey">No items match these filters.</p>
+      {% else %}
+      <div class="table-container">
+      <table class="table is-fullwidth is-hoverable admin-table">
+        <thead><tr>
+          <th class="num">#</th><th>Updated</th><th>State</th><th>Created by</th><th>Working on it</th>
+          <th style="min-width: 16rem;">Prompt</th><th>Base</th><th>Translated</th><th>Status</th><th>Review</th><th></th>
+        </tr></thead>
+        <tbody>
+        {% for r in rows %}
+          <tr>
+            <td class="num has-text-grey">{{ (page - 1) * page_size + loop.index }}</td>
+            <td class="num">{{ (r.updated_at or "")[:10] }}</td>
+            <td>{{ r.state }}</td>
+            <td>{{ r.annotator_name or "—" }}</td>
+            <td>{{ r.assignee_name or "—" }}</td>
+            <td>
+              <span class="prompt-cell" title="{{ r.base_prompt }}">{{ r.base_prompt }}</span>
+              <div class="mt-1">
+                {% if r.origin == 'v1_carryover' %}<span class="v2-badge from-v1" title="v1 verdict: {{ r.v1_is_accept or 'pending' }}">from v1</span>{% else %}<span class="v2-badge new-v2">new v2</span>{% endif %}
+                {% if r.has_translation %}
+                  <details class="is-inline-block ml-1"><summary class="is-size-7 has-text-link" style="cursor:pointer">translated ({{ r.translated_language or "?" }})</summary>
+                    <div class="is-size-7 mt-1">{{ r.translated_base_prompt }}</div></details>
+                {% else %}<span class="is-size-7 has-text-grey ml-1">no translation yet</span>{% endif %}
+              </div>
+            </td>
+            <td class="num"><span class="mini-bar"><span style="width:{{ 100 * r.base_done / (r.n_slots or 1) }}%"></span></span> {{ r.base_done }}/{{ r.n_slots }}</td>
+            <td class="num"><span class="mini-bar"><span style="width:{{ 100 * r.trans_done / (r.n_slots or 1) }}%"></span></span> {{ r.trans_done }}/{{ r.n_slots }}</td>
+            <td>
+              {% if r.completion == 'complete' %}<span class="tag is-success is-light">Complete</span>
+              {% elif r.completion == 'in_progress' %}<span class="tag is-warning is-light">In progress</span>
+              {% else %}<span class="tag is-light">Not started</span>{% endif %}
+            </td>
+            <td>
+              {% if r.verdict == 'accepted' %}<span class="tag is-success is-light">Accepted</span>
+              {% elif r.verdict == 'needs_restructuring' %}<span class="tag is-warning is-light" title="Annotator addressed: {{ 'yes' if r.addressed else 'not yet' }}">Restructure{% if r.addressed %} ✓{% endif %}</span>
+              {% elif r.verdict == 'rejected' %}<span class="tag is-danger is-light">Rejected</span>
+              {% else %}<span class="tag is-light">Pending</span>{% endif %}
+            </td>
+            <td><a class="button is-small is-link is-light" href="{{ url_for('v2.admin_item', item_id=r.id, back=qs or none) }}">Review</a></td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      </div>
+
+      {% if pages > 1 %}
+      <nav class="pagination is-small mt-3" role="navigation" aria-label="pagination">
+        {% if page > 1 %}<a class="pagination-previous" href="{{ page_url(page - 1) }}">Previous</a>{% else %}<span class="pagination-previous" disabled>Previous</span>{% endif %}
+        {% if page < pages %}<a class="pagination-next" href="{{ page_url(page + 1) }}">Next</a>{% else %}<span class="pagination-next" disabled>Next</span>{% endif %}
+        <ul class="pagination-list">
+          {% for p in range([1, page - 2]|max, [pages, page + 2]|min + 1) %}
+            <li>{% if p == page %}<span class="pagination-link is-current">{{ p }}</span>{% else %}<a class="pagination-link" href="{{ page_url(p) }}">{{ p }}</a>{% endif %}</li>
+          {% endfor %}
+        </ul>
+      </nav>
+      <p class="help">Showing {{ (page - 1) * page_size + 1 }}–{{ (page - 1) * page_size + rows|length }} of {{ total }}</p>
+      {% endif %}
+      {% endif %}
+    </div></div>
+
+  </div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+{% if dashboard.daily %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script>
+  (function () {
+    const daily = {{ dashboard.daily | tojson }};
+    new Chart(document.getElementById("dailyChart"), {
+      data: {
+        labels: daily.map(d => d.date),
+        datasets: [
+          {type: "bar", label: "Outputs labelled", data: daily.map(d => d.count), backgroundColor: "#485fc7", borderRadius: 3, yAxisID: "y"},
+          {type: "line", label: "Cumulative", data: daily.map(d => d.cumulative), borderColor: "#0f8a6c", backgroundColor: "#0f8a6c", pointRadius: 2, tension: 0.25, yAxisID: "y1"}
+        ]
+      },
+      options: {
+        responsive: true, interaction: {mode: "index", intersect: false},
+        plugins: {legend: {position: "bottom", labels: {boxWidth: 10}}},
+        scales: {y: {beginAtZero: true, ticks: {precision: 0}}, y1: {beginAtZero: true, position: "right", grid: {drawOnChartArea: false}, ticks: {precision: 0}}}
+      }
+    });
+  })();
+</script>
+{% endif %}
+{% endblock %}

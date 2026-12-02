@@ -161,6 +161,8 @@
 
 <section class="section pt-1">
   <div class="container">
+    {% set current_mode = 'v1' %}{% set mode_locked = (current_annotation_id or draft) and true %}
+    {% include "components/mode_switcher.html" %}
     <div class="card mb-5">
       <div class="card-content">
         <h1 class="title">Annotation Task</h1>
@@ -172,7 +174,7 @@
 
     <div class="card">
       <div class="card-content">
-        <form method="POST" id="annotation_form">
+        <form method="POST" id="annotation_form" data-dirty-track>
           <input type="hidden" id="current_annotation_id" value="{{ current_annotation_id or '' }}">
           <textarea name="expert_reviews" class="is-hidden" aria-hidden="true">{{ draft.expert_reviews if draft else "" }}</textarea>
           <input type="hidden" name="isAccept" value="{{ draft.isAccept if draft else '' }}">

@@ -361,7 +361,13 @@
           {{ admin_review_error }}
         </div>
       {% endif %}
+      {% if readonly_snapshot %}
+        <div class="notification is-warning is-light mb-3">
+          Read-only production snapshot: this review can't be saved here.
+        </div>
+      {% endif %}
       <form method="POST">
+        <fieldset {% if readonly_snapshot %}disabled{% endif %}>
         <div class="field">
           <div class="control">
             <textarea class="textarea"
@@ -387,6 +393,7 @@
         <div class="field">
           <button class="button is-success" type="submit">Save Expert Review</button>
         </div>
+        </fieldset>
       </form>
     {% else %}
       <pre class="wrapped-pre expert-review-pre">{{ record.expert_reviews or "No expert review comments yet." }}</pre>

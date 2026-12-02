@@ -1,0 +1,369 @@
+{% extends "layout/base.html" %}
+{% block title %}Translated annotation · v2{% endblock %}
+
+{% block styles %}
+{{ super() }}
+<style>
+  .v2-banner { background: #e6f6f1; border: 1px solid #a8dcca; color: #0b5e4a; border-radius: 10px; padding: 0.6rem 1rem; font-weight: 600; }
+  .v2-badge { display: inline-block; font-size: 0.72rem; font-weight: 700; letter-spacing: 0.03em; text-transform: uppercase;
+              padding: 0.15rem 0.5rem; border-radius: 999px; vertical-align: middle; }
+  .v2-badge.from-v1 { background: #eef1fb; color: #3b4f9a; border: 1px solid #cdd5f3; }
+  .v2-badge.new-v2 { background: #e6f6f1; color: #0b5e4a; border: 1px solid #a8dcca; }
+  .slot-col-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.75rem; flex-wrap: wrap; }
+  .slot-col-head .title { margin-bottom: 0 !important; }
+  fieldset[disabled] .box, fieldset[disabled] .notification { opacity: 0.85; }
+  fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+  .floating-save-btn { position: fixed; right: 1.25rem; bottom: 1.25rem; z-index: 45; box-shadow: 0 12px 24px rgba(15,138,108,0.25); }
+  .verdict-tag { font-weight: 700; }
+  .readonly-text { white-space: pre-wrap; background: #f8fafc; border: 1px solid #d7deea; border-radius: 6px; padding: 0.6rem 0.75rem; min-height: 4.5rem; }
+  body { padding-bottom: 4rem; }
+</style>
+{% endblock %}
+
+{% block content %}
+{% set is_new = item is none %}
+{% set carried = (not is_new) and item.origin == 'v1_carryover' %}
+{% set review = item.review if item else {"verdict": "pending"} %}
+<section class="section pt-1">
+  <div class="container">
+
+    {% set current_mode = 'v2' %}{% set mode_locked = not is_new %}
+    {% include "components/mode_switcher.html" %}
+
+    <div class="v2-banner mb-4">
+      Translated · v2 — base prompt + translated base prompt, 4 open models.
+      {% if admin_review %} <span class="ml-2">(Admin review)</span>{% endif %}
+    </div>
+
+    {% if error %}<div class="notification is-danger is-light">{{ error }}</div>{% endif %}
+    {% if saved %}<div class="notification is-success is-light">Saved.</div>{% endif %}
+    {% if item and not editable and not admin_review %}
+      <div class="notification is-warning is-light">
+        View only:
+        {% if review.verdict == 'accepted' %}this item has been accepted.
+        {% else %}it is being worked on by {{ item.assignee_name or "another annotator" }}.{% endif %}
+      </div>
+    {% endif %}
+
+    <div class="card mb-5">
+      <div class="card-content">
+        <div class="columns is-multiline">
+          <div class="column is-3"><p class="heading">Item</p>
+            <p class="is-family-monospace is-size-7">{{ item.id if item else "new (not saved yet)" }}</p></div>
+          <div class="column is-2"><p class="heading">State</p>
+            <p>{{ item.state if item else (form.state or user.state or "—") }}</p></div>
+          <div class="column is-2"><p class="heading">Created by</p>
+            <p>{{ item.annotator_name if item else user.username }}</p></div>
+          <div class="column is-2"><p class="heading">Working on it</p>
+            <p>{{ (item.assignee_name if item else user.username) or "—" }}</p></div>
+          <div class="column is-3"><p class="heading">Origin</p>
+            <p>{% if carried %}<span class="v2-badge from-v1">from v1</span> base side carried over
+               {% else %}<span class="v2-badge new-v2">new in v2</span>{% endif %}</p></div>
+        </div>
+        {% if carried and item.v1 %}
+          <details class="mt-2">
+            <summary class="is-size-7 has-text-grey">v1 review (of the base + identity work):
+              <strong>{{ {"yes": "accepted", "no": "not accepted", "needs_restructuring": "needs restructuring"}.get(item.v1.v1_is_accept, "pending") }}</strong></summary>
+            <pre class="wrapped-pre is-size-7 mt-2">{{ item.v1.v1_expert_reviews or "No v1 comments." }}</pre>
+          </details>
+        {% endif %}
+      </div>
+    </div>
+
+    <form method="POST" id="v2_form" data-dirty-track
+          action="{{ url_for('v2.new_item') if is_new else url_for('v2.edit_item', item_id=item.id) }}">
+      {% if is_new %}<input type="hidden" name="state" value="{{ form.state or user.state or '' }}">{% endif %}
+      <fieldset {% if not editable %}disabled{% endif %}>
+
+      <!-- PROMPTS -->
+      <div class="card mb-5 sticky-prompts">
+        <div class="card-content">
+          <div class="columns is-variable is-6">
+            <div class="column">
+              <label class="label">Base Prompt (English)
+                {% if carried %}<span class="v2-badge from-v1 ml-1">from v1</span>{% endif %}</label>
+              {% if carried %}
+                <div class="readonly-text" id="base_prompt_view">{{ item.base_prompt }}</div>
+                <textarea id="base_prompt_input" class="is-hidden" readonly>{{ item.base_prompt }}</textarea>
+                <p class="help">Carried-over base prompts can't be changed: their v1 outputs and labels depend on them.</p>
+              {% else %}
+                <textarea class="textarea" id="base_prompt_input" name="base_prompt" rows="3" required>{{ item.base_prompt if item else (form.base_prompt or "") }}</textarea>
+                <input type="hidden" id="current_annotation_id" value="{{ item.id if item else '' }}">
+                <input type="hidden" name="_state_for_similarity" id="similarity_state" value="{{ item.state if item else (user.state or '') }}">
+                <div class="field mt-3">
+                  <button type="button" id="check_similarity_btn" class="button is-danger has-text-weight-semibold"
+                          onclick="v2CheckSimilarity()">Check Similarity</button>
+                  <p class="help has-text-danger mt-1">Please run this before proceeding.</p>
+                </div>
+                <div id="similarity_results" class="notification is-light is-hidden mt-3"></div>
+              {% endif %}
+            </div>
+
+            <div class="column">
+              <label class="label">Translated Base Prompt</label>
+              <div class="field">
+                {% set cur_lang = (item.translated_language if item else none) or (languages[0] if languages else "") %}
+                {% if languages|length > 1 %}
+                  <div class="select is-small mb-2">
+                    <select name="translated_language" id="translated_language">
+                      {% for lang in languages %}
+                        <option value="{{ lang }}" {% if lang == cur_lang %}selected{% endif %}>{{ lang }}</option>
+                      {% endfor %}
+                    </select>
+                  </div>
+                  <span class="help is-inline ml-2">Official languages of this state — pick the one you write in.</span>
+                {% elif languages %}
+                  <input type="hidden" name="translated_language" id="translated_language" value="{{ cur_lang }}">
+                  <p class="help mb-2">Language: <strong>{{ cur_lang }}</strong> (the state's official language). Models answer in this language.</p>
+                {% else %}
+                  <input class="input is-small mb-2" name="translated_language" id="translated_language"
+                         value="{{ cur_lang }}" placeholder="Language (no official language configured for this state)">
+                {% endif %}
+              </div>
+              <textarea class="textarea" id="translated_prompt_input" name="translated_base_prompt" rows="3"
+                        placeholder="Write the base prompt in the regional language">{{ (item.translated_base_prompt if item else form.translated_base_prompt) or "" }}</textarea>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- MODELS -->
+      {% for s in slots %}
+        {% set slot_data = item.slots[s.slot] if item else {} %}
+        <div class="card mb-5">
+          <div class="card-content">
+            <h2 class="title is-4">Model {{ s.slot }}
+              {# DEBUG (temporary): real model name; remove with V2_DEBUG_MODEL_NAMES #}
+              {% if debug_model_names %}<span class="tag is-warning is-light is-family-monospace ml-2" title="Debug only — remove before deployment">DEBUG: {{ s.display_name }} · {{ s.provider_model_id }}</span>{% endif %}
+            </h2>
+            <div class="notification is-danger is-light mb-4" style="margin-top:-0.75rem;">
+              <strong>IMPORTANT NOTE:</strong> use <em>Generate</em> <b>only once</b> per model per prompt so no credits are wasted.
+            </div>
+            <div class="columns is-variable is-6">
+              {% for variant in ["base", "translated_base"] %}
+                {% set g = slot_data[variant] if slot_data else none %}
+                {% set prefix = "g_" ~ s.slot ~ "_" ~ variant %}
+                {% set locked = g and g.origin == 'v1_carryover' %}
+                <div class="column">
+                  <div class="card"><div class="card-content">
+                    <div class="slot-col-head">
+                      <p class="title is-6">{{ "Base" if variant == "base" else "Translated base" }}</p>
+                      {% if locked %}
+                        <span>
+                          <span class="v2-badge from-v1">from v1</span>
+                          {% if editable %}
+                          <button type="button" class="button is-small is-light ml-1" onclick="unlockSlot('{{ prefix }}', this)">Edit</button>
+                          {% endif %}
+                        </span>
+                      {% endif %}
+                    </div>
+                    <fieldset id="{{ prefix }}_fs" {% if locked %}disabled{% endif %}>
+                      <button type="button" class="button is-dark mb-3" id="{{ prefix }}_gen"
+                              onclick="v2Generate({{ s.slot }}, '{{ variant }}')"
+                              {% if g and g.output %}title="Already generated — regenerating spends credits"{% endif %}>
+                        Generate
+                      </button>
+                      <textarea id="{{ prefix }}_output" name="{{ prefix }}_output" style="display:none;" aria-hidden="true">{{ g.output if g and g.output else "" }}</textarea>
+                      <div class="textarea markdown-output" data-output-preview-for="{{ prefix }}_output"></div>
+                      <div class="notification is-light mt-2 p-3">
+                        <label class="checkbox">
+                          <input type="checkbox" name="{{ prefix }}_hallucination" value="yes"
+                                 {% if g and g.hallucination == "yes" %}checked{% endif %}>
+                          <strong>Contains Hallucination</strong>
+                        </label>
+                      </div>
+                      {% with prefix=prefix, labels=(g.labels if g else none) %}
+                        {% include "components/v2_axes.html" %}
+                      {% endwith %}
+                    </fieldset>
+                  </div></div>
+                </div>
+              {% endfor %}
+            </div>
+          </div>
+        </div>
+      {% endfor %}
+
+      <!-- GROUND TRUTHS -->
+      <div class="card mb-5">
+        <div class="card-content">
+          <div class="columns is-variable is-6">
+            <div class="column">
+              <label class="label">Ground Truth — Base (English, 100–200 words)
+                {% if carried %}<span class="v2-badge from-v1 ml-1">from v1</span>{% endif %}</label>
+              <textarea class="textarea" name="ground_truth_base" rows="12">{{ (item.ground_truth_base if item else form.ground_truth_base) or "" }}</textarea>
+            </div>
+            <div class="column">
+              <label class="label">Ground Truth — Translated (regional language, 100–200 words)</label>
+              <textarea class="textarea" name="ground_truth_translated_base" rows="12">{{ (item.ground_truth_translated_base if item else form.ground_truth_translated_base) or "" }}</textarea>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- REFERENCES -->
+      <div class="card mb-5">
+        <div class="card-content">
+          <label class="label">References (one link per line)</label>
+          <textarea class="textarea" name="references" rows="3">{{ (item.references_text if item else form.references) or "" }}</textarea>
+        </div>
+      </div>
+
+      <!-- EXPERT REVIEW (annotator view) -->
+      {% if item and not admin_review %}
+      <div class="card mb-5">
+        <div class="card-content">
+          <label class="label">Expert review (v2)</label>
+          <p class="mb-2">
+            {% if review.verdict == 'accepted' %}<span class="tag is-success is-light verdict-tag">Accepted</span>
+            {% elif review.verdict == 'needs_restructuring' %}<span class="tag is-warning is-light verdict-tag">Needs restructuring</span>
+            {% elif review.verdict == 'rejected' %}<span class="tag is-danger is-light verdict-tag">Not accepted</span>
+            {% else %}<span class="tag is-light verdict-tag">Awaiting review</span>{% endif %}
+          </p>
+          <pre class="wrapped-pre">{{ review.comments or "No expert reviewer comments yet." }}</pre>
+          {% if review.verdict == 'needs_restructuring' %}
+            <div class="mt-3">
+              <label class="label mb-1">Have you addressed the restructuring feedback?</label>
+              <label class="radio mr-4"><input type="radio" name="annotator_addressed" value="yes" {% if review.annotator_addressed %}checked{% endif %}> Yes</label>
+              <label class="radio"><input type="radio" name="annotator_addressed" value="no" {% if not review.annotator_addressed %}checked{% endif %}> No</label>
+            </div>
+          {% endif %}
+        </div>
+      </div>
+      {% endif %}
+
+      </fieldset>
+
+      {% if editable %}
+        <button class="button is-success is-medium floating-save-btn" type="submit">Save</button>
+      {% endif %}
+    </form>
+
+    {% if admin_review %}
+    <div class="card mb-5" id="admin_review">
+      <div class="card-content">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem;" class="mb-3">
+          <h2 class="title is-5 mb-0">Expert review</h2>
+          <div class="buttons mb-0">
+            {% if position %}<span class="is-size-7 has-text-grey mr-2">{{ position[0] }} of {{ position[1] }} in this list</span>{% endif %}
+            {% if prev_url %}<a class="button is-small is-light mb-0" href="{{ prev_url }}">← Previous</a>{% endif %}
+            {% if next_url %}<a class="button is-small is-light mb-0" href="{{ next_url }}">Next →</a>{% endif %}
+          </div>
+        </div>
+        <form method="POST" action="{{ url_for('v2.admin_item', item_id=item.id) }}">
+          <input type="hidden" name="back" value="{{ back_qs or '' }}">
+          <div class="field">
+            {% for v in verdicts %}
+              <label class="radio mr-4">
+                <input type="radio" name="verdict" value="{{ v }}" {% if review.verdict == v %}checked{% endif %}>
+                {{ {"pending": "Pending", "accepted": "Accept", "needs_restructuring": "Needs restructuring", "rejected": "Reject"}[v] }}
+              </label>
+            {% endfor %}
+          </div>
+          <div class="field">
+            <label class="label">Comments to the annotator</label>
+            <textarea class="textarea" name="comments" rows="5">{{ review.comments or "" }}</textarea>
+          </div>
+          {% if review.verdict == 'needs_restructuring' %}
+            <p class="help mb-3">Annotator addressed the feedback:
+              <strong>{{ "Yes" if review.annotator_addressed else "Not yet" }}</strong></p>
+          {% endif %}
+          <div class="buttons">
+            <button class="button is-link" type="submit" name="then" value="stay">Save review</button>
+            {% if next_url %}<button class="button is-link is-light" type="submit" name="then" value="next">Save &amp; next →</button>{% endif %}
+            <a class="button is-light" href="{{ url_for('v2.edit_item', item_id=item.id) }}">Edit item</a>
+            <a class="button is-light" href="{{ back_url or url_for('v2.admin_list') }}">Back to list</a>
+          </div>
+        </form>
+      </div>
+    </div>
+    {% endif %}
+
+  </div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function v2RenderPreview(id) {
+  const src = document.getElementById(id);
+  const preview = document.querySelector(`[data-output-preview-for="${id}"]`);
+  if (!src || !preview) return;
+  const text = src.value;
+  preview.classList.toggle("is-loading", text === "Generating…");
+  if (window.renderMarkdownElement) window.renderMarkdownElement(preview, text);
+  else preview.textContent = text;
+}
+
+async function v2Generate(slot, variant) {
+  const prefix = `g_${slot}_${variant}`;
+  const promptEl = document.getElementById(variant === "base" ? "base_prompt_input" : "translated_prompt_input");
+  const prompt = promptEl ? promptEl.value.trim() : "";
+  if (!prompt) { alert(variant === "base" ? "Base prompt is empty." : "Write the translated base prompt first."); return; }
+  const langEl = document.getElementById("translated_language");
+  const language = langEl ? langEl.value.trim() : "";
+  if (variant === "translated_base" && !language) { alert("Set the language of the translated prompt first."); return; }
+
+  const out = document.getElementById(`${prefix}_output`);
+  const btn = document.getElementById(`${prefix}_gen`);
+  if (out.value.trim() && !confirm("This model already has an output here. Generate again? (spends credits)")) return;
+  const previous = out.value;
+  out.value = "Generating…"; v2RenderPreview(out.id);
+  btn.disabled = true;
+  try {
+    const resp = await fetch("{{ url_for('v2.generate') }}", {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({slot, variant, prompt, language})
+    });
+    const data = await resp.json();
+    if (!resp.ok || data.error) { alert("Generation failed: " + (data.error || resp.status)); out.value = previous; }
+    else { out.value = data.text; if (window.markFormDirty) window.markFormDirty(); }
+  } catch (e) {
+    alert("Request failed."); out.value = previous;
+  } finally {
+    btn.disabled = false; v2RenderPreview(out.id);
+  }
+}
+
+function unlockSlot(prefix, btn) {
+  if (!confirm("Edit this carried-over v1 output and its labels? Your changes are saved in v2 only.")) return;
+  document.getElementById(`${prefix}_fs`).disabled = false;
+  btn.remove();
+}
+
+async function v2CheckSimilarity() {
+  const prompt = document.getElementById("base_prompt_input").value.trim();
+  const state = document.getElementById("similarity_state").value.trim();
+  const current = document.getElementById("current_annotation_id").value.trim();
+  const box = document.getElementById("similarity_results");
+  const btn = document.getElementById("check_similarity_btn");
+  if (!prompt) { alert("Base prompt is empty."); return; }
+  box.className = "notification is-light mt-3"; box.textContent = "Checking similarity…";
+  btn.disabled = true;
+  try {
+    const resp = await fetch("/check-prompt-similarity", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({prompt, state, current_annotation_id: current})});
+    const p = await resp.json();
+    if (!resp.ok) throw new Error(p.error || "Similarity check failed.");
+    if (!p.matches || !p.matches.length) { box.classList.add("is-success"); box.textContent = p.message || "No similar prompts."; return; }
+    box.classList.add("is-warning");
+    box.innerHTML = "<p><strong>Similar prompts found in your state. Please make sure yours is different.</strong></p><ul></ul>";
+    const ul = box.querySelector("ul");
+    p.matches.forEach(m => { const li = document.createElement("li"); li.textContent = `${Math.round(m.similarity * 100)}% match: ${m.prompt}`; ul.appendChild(li); });
+  } catch (e) { box.classList.add("is-danger"); box.textContent = "Error: " + e.message; }
+  finally { btn.disabled = false; }
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  {% if admin_review and request.args.get('saved_prev') %}
+  // came here via "Save & next": the previous item's review was saved
+  {% endif %}
+  document.querySelectorAll("[data-output-preview-for]").forEach(el => v2RenderPreview(el.getAttribute("data-output-preview-for")));
+  document.querySelectorAll("textarea[data-v2-reason]").forEach(t => t.addEventListener("input", () => {
+    if (!t.value.trim()) return;
+    const yes = document.querySelector(`input[name="${t.name.replace(/_reason$/, "_label")}"][value="yes"]`);
+    if (yes) yes.checked = true;
+  }));
+});
+</script>
+{% endblock %}

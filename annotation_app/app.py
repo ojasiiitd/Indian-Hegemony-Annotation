@@ -11,6 +11,8 @@ from werkzeug.security import check_password_hash, generate_password_hash
 from functools import wraps
 from auth import auth_bp, load_annotators
 from deploy import deploy_bp
+from v2_routes import v2_bp, my_items_for_load_page
+import v1_snapshot
 from draft_store import *
 from datetime import datetime
 import uuid
@@ -44,6 +46,7 @@ app = Flask(__name__)
 app.secret_key = KEYS["FLASK_SECRET_KEY"]
 app.register_blueprint(auth_bp)
 app.register_blueprint(deploy_bp)
+app.register_blueprint(v2_bp)
 initialize_iaa_storage()
 
 # If set, /examples will show only these annotation IDs (in this exact order).
@@ -558,15 +561,46 @@ def _reviewable_records_for_user(records, user):
     return []
 
 
-def _load_annotation_record(annotation_id):
+def _admin_source():
+    """'snapshot' when the admin chose the read-only production snapshot (and it exists), else 'live'."""
+    if session.get("v1_admin_source") == "snapshot" and v1_snapshot.available():
+        return "snapshot"
+    return "live"
+
+
+def _admin_records():
+    """(records, data_source, error) for the admin pages, honouring the source switch."""
+    if _admin_source() == "snapshot":
+        return v1_snapshot.load_records(), v1_snapshot.label(), None
     try:
-        records = load_records_from_sheet()
-        data_source = "Google Sheets"
-        load_error = None
+        return load_records_from_sheet(), "Google Sheets", None
     except Exception as e:
-        records = load_records()
-        data_source = "Local JSONL (fallback)"
-        load_error = f"Could not load records from Google Sheets: {e}. Showing local data."
+        return load_records(), "Local JSONL (fallback)", f"Could not load records from Google Sheets: {e}. Showing local data."
+
+
+@app.route("/admin/source")
+@admin_required
+def admin_set_source():
+    """Switch the admin pages between the live sheet and the read-only snapshot."""
+    if request.args.get("to") == "snapshot" and v1_snapshot.available():
+        session["v1_admin_source"] = "snapshot"
+    else:
+        session.pop("v1_admin_source", None)
+    return redirect(url_for("admin"))
+
+
+def _load_annotation_record(annotation_id):
+    if _admin_source() == "snapshot" and session.get("user", {}).get("role") == "admin":
+        records, data_source, load_error = v1_snapshot.load_records(), v1_snapshot.label(), None
+    else:
+        try:
+            records = load_records_from_sheet()
+            data_source = "Google Sheets"
+            load_error = None
+        except Exception as e:
+            records = load_records()
+            data_source = "Local JSONL (fallback)"
+            load_error = f"Could not load records from Google Sheets: {e}. Showing local data."
 
     record = next((r for r in records if r.get("id") == annotation_id), None)
     return record, data_source, load_error
@@ -1325,15 +1359,7 @@ def records():
 @admin_required
 def admin():
     user = session.get("user")
-    data_source = "Google Sheets"
-    error = None
-
-    try:
-        records = load_records_from_sheet()
-    except Exception as e:
-        records = load_records()
-        data_source = "Local JSONL (fallback)"
-        error = f"Could not load records from Google Sheets: {e}. Showing local data."
+    records, data_source, error = _admin_records()
 
     query_state = (request.args.get("state") or "").strip()
     query_annotator = (request.args.get("annotator") or "").strip()
@@ -1519,18 +1545,18 @@ def admin():
         sort_options={key: option["label"] for key, option in sort_options.items()},
         data_source=data_source,
         error=error,
+        admin_source=_admin_source(),
+        snapshot_available=v1_snapshot.available(),
+        snapshot_label=v1_snapshot.label(),
     )
 
 
 @app.route("/admin/dashboard-stats")
 @admin_required
 def admin_dashboard_stats():
-    data_source = "Google Sheets"
-    try:
-        records = load_records_from_sheet()
-    except Exception as e:
-        records = load_records()
-        data_source = f"Local JSONL (fallback): {e}"
+    records, data_source, load_error = _admin_records()
+    if load_error:
+        data_source = f"{data_source}: {load_error}"
 
     try:
         annotators = load_annotators()
@@ -1594,10 +1620,13 @@ def export_iaa_reviews_csv():
 @app.route("/admin/annotations.csv")
 @admin_required
 def export_annotations_csv():
-    try:
-        records = load_records_from_sheet()
-    except Exception as e:
-        abort(500, description=f"Could not export annotations: {e}")
+    if _admin_source() == "snapshot":
+        records = v1_snapshot.load_records()
+    else:
+        try:
+            records = load_records_from_sheet()
+        except Exception as e:
+            abort(500, description=f"Could not export annotations: {e}")
 
     output = io.StringIO()
     writer = csv.writer(output)
@@ -1622,8 +1651,11 @@ def admin_load_annotation(annotation_id):
         abort(404)
 
     admin_review_error = load_error
+    readonly_snapshot = _admin_source() == "snapshot"
 
-    if request.method == "POST":
+    if request.method == "POST" and readonly_snapshot:
+        admin_review_error = "Read-only snapshot: reviews can't be saved here. Switch the Admin page back to the live sheet."
+    elif request.method == "POST":
         selected_acceptance = _normalize_acceptance_choice(request.form.get("isAccept"))
         updated_record = {
             **record,
@@ -1660,6 +1692,7 @@ def admin_load_annotation(annotation_id):
         admin_acceptance_value=_normalize_acceptance_choice(record.get("isAccept")),
         annotator_addressed_status=_annotator_addressed_status(record.get("annotator_addressed")),
         data_source=data_source,
+        readonly_snapshot=readonly_snapshot,
     )
 
 
@@ -1842,7 +1875,8 @@ def load_annotation():
     return render_template(
         "load_annotation.html",
         user_records=user_records,
-        review_counts=review_counts
+        review_counts=review_counts,
+        v2_items=my_items_for_load_page(session["user"]),
     )
 
 

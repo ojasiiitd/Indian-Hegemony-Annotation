@@ -376,6 +376,25 @@
       </div>
     </div>
 
+    {% if snapshot_available %}
+      <div class="notification {% if admin_source == 'snapshot' %}is-warning{% else %}is-info{% endif %} is-light mb-5">
+        <div class="is-flex is-justify-content-space-between is-align-items-center is-flex-wrap-wrap" style="gap: 0.75rem;">
+          <div>
+            <strong>Data:</strong>
+            {% if admin_source == 'snapshot' %}
+              {{ snapshot_label }} — {{ total_filtered_records }} matching rows. Viewing only: expert reviews can't be saved, and IAA stats still come from the local review database.
+            {% else %}
+              {{ data_source }} (this run's sheet tab).
+            {% endif %}
+          </div>
+          <div class="buttons has-addons mb-0">
+            <a class="button is-small mb-0 {% if admin_source != 'snapshot' %}is-link is-selected{% endif %}" href="{{ url_for('admin_set_source', to='live') }}">Live sheet</a>
+            <a class="button is-small mb-0 {% if admin_source == 'snapshot' %}is-warning is-selected{% endif %}" href="{{ url_for('admin_set_source', to='snapshot') }}">Production snapshot (read-only)</a>
+          </div>
+        </div>
+      </div>
+    {% endif %}
+
     {% if error %}
       <div class="notification is-warning is-light mb-5">{{ error }}</div>
     {% endif %}

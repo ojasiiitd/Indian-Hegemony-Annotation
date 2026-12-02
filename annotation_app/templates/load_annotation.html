@@ -246,6 +246,29 @@
       </div>
     </div>
 
+    {% if v2_items %}
+    <div class="card mt-5">
+      <div class="card-content">
+        <h2 class="title is-5">Translated items <span class="tag is-success is-light">Translated · v2</span></h2>
+        <table class="table is-fullwidth is-hoverable load-table">
+          <thead><tr><th width="14%">ID</th><th width="10%">State</th><th width="9%">Origin</th><th>Base Prompt</th><th width="11%">Review</th><th width="8%"></th></tr></thead>
+          <tbody>
+            {% for r in v2_items %}
+            <tr>
+              <td style="font-family: monospace; font-size: 0.85rem;">{{ r.id }}</td>
+              <td>{{ r.state }}</td>
+              <td>{% if r.origin == 'v1_carryover' %}<span class="tag is-info is-light">from v1</span>{% else %}<span class="tag is-success is-light">v2</span>{% endif %}</td>
+              <td><pre class="prompt-preview" title="{{ r.base_prompt }}">{{- r.base_prompt -}}</pre></td>
+              <td>{{ {"accepted": "Accepted", "needs_restructuring": "Restructure", "rejected": "Rejected"}.get(r.verdict, "Pending") }}</td>
+              <td><a class="button is-small is-link is-light" href="{{ url_for('v2.edit_item', item_id=r.id) }}">Open</a></td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+    {% endif %}
+
   </div>
 </section>
 
