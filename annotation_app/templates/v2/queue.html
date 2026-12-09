@@ -19,7 +19,7 @@
     {% set current_mode = 'v2' %}{% set mode_locked = false %}
     {% include "components/mode_switcher.html" %}
 
-    <div class="v2-banner mb-4">Translated · v2 — {% if is_admin %}pick an item to continue, or start a new one.{% else %}start a new item, or continue one you created.{% endif %}</div>
+    <div class="v2-banner mb-4">Translated · v2 — {% if is_admin %}pick an item to continue, or start a new one.{% elif show_carryover %}translate an accepted v1 item from your state, start a new item, or continue one of yours.{% else %}start a new item, or continue one you created.{% endif %}</div>
 
     <div class="card mb-5">
       <div class="card-content">
@@ -70,10 +70,10 @@
       {% else %}<p class="has-text-grey">{% if is_admin %}Nothing yet. Items you save appear here.{% else %}Nothing yet. Click “+ New item” to start.{% endif %}</p>{% endif %}
     </div></div>
 
-    {% if is_admin %}
+    {% if is_admin or show_carryover %}
     <div class="card mb-5"><div class="card-content">
-      <h2 class="title is-5">Open items <span class="tag is-light">{{ open_items|length }}</span></h2>
-      <p class="help mb-3">Not yet worked on. Saving an item assigns it to you.</p>
+      <h2 class="title is-5">Open items{% if not is_admin %} · accepted v1 items from {{ user_state }}{% endif %} <span class="tag is-light">{{ open_items|length }}</span></h2>
+      <p class="help mb-3">{% if is_admin %}Not yet worked on.{% else %}Accepted v1 annotations from your state that need a translation.{% endif %} Saving an item assigns it to you.</p>
       {% if open_items %}{% with rows=open_items, link_endpoint='v2.edit_item', show_people=true %}{% include "v2/_item_table.html" %}{% endwith %}
       {% else %}<p class="has-text-grey">No unclaimed items.</p>{% endif %}
     </div></div>

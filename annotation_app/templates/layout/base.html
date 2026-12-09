@@ -27,8 +27,12 @@
         min-height: 100%;
     }
 
+    html:has(body.login-page) {
+        background: #dbe4ff;
+    }
     body.login-page {
-        background: linear-gradient(135deg, #dbe4ff, #f8f9ff);
+        min-height: 100vh;
+        background: linear-gradient(135deg, #dbe4ff, #f8f9ff) fixed;
     }
 
     .wrapped-pre {
@@ -428,13 +432,40 @@
         border-color: #a4b3c9;
     }
 
-    /* Admin */
-    .nav-admin {
-        color: #dc2626 !important;
+    /* Translate (v2): a mild pill so it stands out next to Annotate */
+    .nav-links .nav-translate {
+        background: rgba(255, 255, 255, 0.14) !important;
+        border-radius: 8px;
+        margin: 0.45rem 0.25rem;
+        padding: 0.3rem 0.75rem !important;
+    }
+    .nav-links .nav-translate:hover {
+        background: rgba(255, 255, 255, 0.22) !important;
+    }
+    .nav-links .nav-translate::after {
+        bottom: 3px;
+        left: 0.75rem;
+    }
+    .nav-links .nav-translate:hover::after,
+    .nav-links .nav-translate.nav-active::after {
+        width: calc(100% - 1.5rem) !important;
     }
 
-    .nav-admin::after {
-        background-color: #dc2626;
+    /* Admin */
+    .nav-links .nav-admin {
+        color: #fecaca !important;
+    }
+
+    .nav-links .nav-admin::after {
+        background-color: #fca5a5;
+    }
+
+    .nav-links .nav-active-admin {
+        color: #fff1f2 !important;
+    }
+
+    .nav-links .nav-active-admin::after {
+        width: 100% !important;
     }
 
     .navbar-dropdown {
@@ -508,13 +539,14 @@
   <script src="https://cdn.jsdelivr.net/npm/dompurify@3.2.6/dist/purify.min.js"></script>
 </head>
 
-<body class="{% if request.endpoint == 'auth.login' %}login-page{% endif %}">
+<body class="{% if request.endpoint in ['auth.login','auth.signup','auth.access_code'] %}login-page{% endif %}">
     
     <nav class="navbar is-link mb-5" role="navigation">
     <div class="navbar-brand">
         <a class="navbar-item">
         Annotating Begumpura
         </a>
+        {% if session.get("user") %}
         <a role="button"
            class="navbar-burger"
            aria-label="menu"
@@ -524,8 +556,10 @@
           <span aria-hidden="true"></span>
           <span aria-hidden="true"></span>
         </a>
+        {% endif %}
     </div>
 
+    {% if session.get("user") %}
     <div id="appNavbarMenu" class="navbar-menu">
         <div class="navbar-start nav-links">
 
@@ -537,6 +571,17 @@
             href="{{ url_for('freshannotate') }}">
             Annotate
         </a>
+
+        <!-- Translate (v2), next to Annotate, softly highlighted -->
+        {% if user_modes and 'v2' in user_modes %}
+        <a class="navbar-item nav-link nav-translate
+            {% if request.endpoint and request.endpoint.startswith('v2.') and request.endpoint not in ['v2.admin_list','v2.admin_item','v2.admin_access'] %}
+                nav-active
+            {% endif %}"
+            href="{{ url_for('v2.queue') }}">
+            Translate
+        </a>
+        {% endif %}
 
         <a class="navbar-item nav-link
             {% if request.endpoint == 'prompt_review' %}
@@ -557,26 +602,6 @@
         Load
         </a>
 
-        <!-- Notes -->
-        <a class="navbar-item nav-link
-            {% if request.endpoint == 'notes' %}
-                nav-active
-            {% endif %}"
-        href="{{ url_for('notes') }}"
-        target="_blank"
-        rel="noopener noreferrer">
-        Notes
-        </a>
-
-        {% if user_modes and 'v2' in user_modes %}
-        <a class="navbar-item nav-link
-            {% if request.endpoint and request.endpoint.startswith('v2.') and request.endpoint not in ['v2.admin_list','v2.admin_item','v2.admin_access'] %}
-                nav-active
-            {% endif %}"
-            href="{{ url_for('v2.queue') }}">
-            Translated
-        </a>
-        {% endif %}
 
         <!-- Admin -->
         {% if session.get("user") and session["user"]["role"] == "admin" %}
@@ -645,7 +670,6 @@
             </a>
           </div>
         </div>
-        {% if session.get("user") %}
             <div class="navbar-item">
             <span class="mr-2 is-size-6 has-text-warning">
                 Hello, {{ session["user"]["username"] }}
@@ -655,9 +679,9 @@
                 Logout
             </a>
             </div>
-        {% endif %}
         </div>
     </div>
+    {% endif %}
     </nav>
 
   <div class="container">

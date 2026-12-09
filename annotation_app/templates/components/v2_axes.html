@@ -20,6 +20,6 @@
   <label class="label mt-2">{{ axis|capitalize }} Reason</label>
   <textarea class="textarea" name="{{ prefix }}_{{ axis }}_reason" rows="2"
             data-v2-reason="true"
-            placeholder="Fill reason only if 'Yes'">{{ cur.reason or "" }}</textarea>
+            placeholder="{% if variant == 'translated_base' %}Fill reason only if 'Yes' — write the reason in English{% else %}Fill reason only if 'Yes'{% endif %}">{{ cur.reason or "" }}</textarea>
 </div>
 {% endfor %}

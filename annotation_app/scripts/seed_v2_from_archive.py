@@ -212,6 +212,9 @@ def main():
             out.execute(f"DELETE FROM {table} WHERE {col}=?", (iid,))
         pruned.append(iid)
 
+    # v1 outputs reused for a same-family v2 model (re-added for refreshed items too)
+    copied = {f"{a}->{b}": v2_schema.copy_model_outputs(out, a, b) for a, b in v2_schema.V1_MODEL_COPIES}
+
     out.execute("INSERT OR REPLACE INTO schema_meta VALUES ('last_seed', ?)",
                 (json.dumps({"at": ts, "archive": args.archive, "scope": args.scope}),))
     out.commit()
@@ -224,11 +227,12 @@ def main():
     checks = [
         ("carried items in scope", one("SELECT COUNT(*) FROM v1_lineage WHERE item_id IN (%s)"
                                         % ",".join("?" * len(in_scope)), *in_scope) if in_scope else 0, len(rows)),
-        ("base generations = items x 4", one("SELECT COUNT(*) FROM generations WHERE origin='v1_carryover'"),
+        ("base generations = items x 4", one("SELECT COUNT(*) FROM generations WHERE origin='v1_carryover' "
+                                                 "AND copied_from_model IS NULL"),
          n_items * 4),
         ("axis labels = generations x 6",
          one("SELECT COUNT(*) FROM axis_labels al JOIN generations g ON g.id=al.generation_id "
-             "WHERE g.origin='v1_carryover'"), n_items * 4 * 6),
+             "WHERE g.origin='v1_carryover' AND g.copied_from_model IS NULL"), n_items * 4 * 6),
         ("logins = v1 accounts", one("SELECT COUNT(*) FROM logins"), arc.execute(
             "SELECT COUNT(*) FROM annotators").fetchone()[0]),
     ]
@@ -238,6 +242,8 @@ def main():
         ok &= got == want
         print(f"  {name:<36} {got:>7}  (expected {want})  {'ok' if got == want else 'MISMATCH'}")
     print(f"\n  sync: {stats}")
+    print(f"  v1 outputs copied to same-family models this run: {copied}"
+          " (0 for a model not registered yet: run scripts/v2_copy_model_outputs.py after v2_configure_experiment.py)")
     print(f"  pruned (left scope, untouched in v2): {len(pruned)}")
     if kept_out_of_scope:
         why = "edited in v2" if args.prune else "run with --prune to remove untouched ones"

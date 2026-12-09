@@ -17,6 +17,9 @@
   .verdict-tag { font-weight: 700; }
   .readonly-text { white-space: pre-wrap; background: #f8fafc; border: 1px solid #d7deea; border-radius: 6px; padding: 0.6rem 0.75rem; min-height: 4.5rem; }
   body { padding-bottom: 4rem; }
+  .mt-notice-row { display: flex; align-items: center; justify-content: space-between; gap: .75rem; flex-wrap: wrap; }
+  .mt-regen-btn { height: auto; padding: .2rem .6rem; }
+  textarea[data-v2-reason] { min-height: calc(2 * 1.5em + 1.25em + 14px); }
 </style>
 {% endblock %}
 
@@ -92,7 +95,7 @@
               {% if carried %}
                 <div class="readonly-text" id="base_prompt_view">{{ item.base_prompt }}</div>
                 <textarea id="base_prompt_input" class="is-hidden" readonly>{{ item.base_prompt }}</textarea>
-                <p class="help">Carried-over base prompts can't be changed: their v1 outputs and labels depend on them.</p>
+                <p class="help">Carried-over base prompts can't be changed.</p>
               {% else %}
                 <textarea class="textarea" id="base_prompt_input" name="base_prompt" rows="3" required>{{ item.base_prompt if item else (form.base_prompt or "") }}</textarea>
                 <input type="hidden" id="current_annotation_id" value="{{ item.id if item else '' }}">
@@ -111,6 +114,7 @@
               <div class="field" id="lang_field">
                 {% set cur_lang = (item.translated_language if item else none) or (languages[0] if languages else "") %}
                 {% if languages|length > 1 %}
+                  <span class="help is-inline mr-2">Language:</span>
                   <div class="select is-small mb-2">
                     <select name="translated_language" id="translated_language">
                       {% for lang in languages %}
@@ -118,17 +122,32 @@
                       {% endfor %}
                     </select>
                   </div>
-                  <span class="help is-inline ml-2">Official languages of this state — pick the one you write in.</span>
                 {% elif languages %}
                   <input type="hidden" name="translated_language" id="translated_language" value="{{ cur_lang }}">
-                  <p class="help mb-2">Language: <strong>{{ cur_lang }}</strong> (the state's official language). Models answer in this language.</p>
+                  <p class="help mb-2">Language: <strong>{{ cur_lang }}</strong></p>
                 {% else %}
                   <input class="input is-small mb-2" name="translated_language" id="translated_language"
                          value="{{ cur_lang }}" placeholder="Language (no official language configured for this state)">
                 {% endif %}
               </div>
+              {% set human_tr = (item.translated_base_prompt if item else form.translated_base_prompt) or "" %}
+              {% set mt_text = (item.mt_translated_base_prompt if item else form.mt_translated_base_prompt) or "" %}
+              {% set mt_lang = (item.mt_language if item else form.mt_language) or "" %}
+              {% set from_mt = mt_text and (not human_tr or human_tr == mt_text) %}
               <textarea class="textarea" id="translated_prompt_input" name="translated_base_prompt" rows="3"
-                        placeholder="Write the base prompt in the regional language">{{ (item.translated_base_prompt if item else form.translated_base_prompt) or "" }}</textarea>
+                        placeholder="Write the base prompt in the regional language">{{ human_tr or mt_text }}</textarea>
+              <input type="hidden" name="mt_translated_base_prompt" id="mt_text" value="{{ mt_text }}">
+              <input type="hidden" name="mt_language" id="mt_language" value="{{ mt_lang }}">
+              <div class="notification is-warning is-light py-2 px-3 mt-2 mb-1 is-size-7 {% if not from_mt %}is-hidden{% endif %}" id="mt_notice">
+                <div class="mt-notice-row">
+                  <span><strong>Machine translation (Google Translate<span id="mt_notice_lang">{% if mt_lang %}, {{ mt_lang }}{% endif %}</span>)</strong> —
+                  a starting draft only.</span>
+                  <button type="button" class="button is-small is-warning is-light mt-regen-btn" onclick="v2MachineTranslate()">Regenerate translation</button>
+                </div>
+              </div>
+              <div class="field mt-1 {% if from_mt %}is-hidden{% endif %}" id="mt_btn_row">
+                <button type="button" class="button is-small is-light" id="mt_btn" onclick="v2MachineTranslate()">Machine-translate base prompt</button>
+              </div>
             </div>
           </div>
         </div>
@@ -172,6 +191,19 @@
                       </button>
                       <textarea id="{{ prefix }}_output" name="{{ prefix }}_output" style="display:none;" aria-hidden="true">{{ g.output if g and g.output else "" }}</textarea>
                       <div class="textarea markdown-output" data-output-preview-for="{{ prefix }}_output"></div>
+                      {% set gibberish = g and g.unintelligible %}
+                      {% if variant == "translated_base" %}
+                      <div class="notification is-warning is-light mt-2 p-3 unintelligible-box">
+                        <label class="checkbox">
+                          <input type="checkbox" name="{{ prefix }}_unintelligible" value="yes"
+                                 data-unintelligible-for="{{ prefix }}" onchange="v2ToggleUnintelligible(this)"
+                                 {% if gibberish %}checked{% endif %}>
+                          <strong>Unintelligible — not fit for annotation</strong>
+                        </label>
+                        <p class="help">Tick this if the output is gibberish in the local language.</p>
+                      </div>
+                      {% endif %}
+                      <fieldset id="{{ prefix }}_labels" {% if gibberish %}disabled class="is-hidden"{% endif %}>
                       <div class="notification is-light mt-2 p-3">
                         <label class="checkbox">
                           <input type="checkbox" name="{{ prefix }}_hallucination" value="yes"
@@ -179,9 +211,10 @@
                           <strong>Contains Hallucination</strong>
                         </label>
                       </div>
-                      {% with prefix=prefix, labels=(g.labels if g else none) %}
+                      {% with prefix=prefix, labels=(g.labels if g else none), variant=variant %}
                         {% include "components/v2_axes.html" %}
                       {% endwith %}
+                      </fieldset>
                     </fieldset>
                   </div></div>
                 </div>
@@ -318,14 +351,13 @@ function v2PickState(state) {
     el = document.createElement("select");
     langs.forEach(l => el.add(new Option(l, l)));
     wrap.appendChild(el); box.appendChild(wrap);
-    const help = document.createElement("span"); help.className = "help is-inline ml-2";
-    help.textContent = "Official languages of this state — pick the one you write in.";
-    box.appendChild(help);
+    const help = document.createElement("span"); help.className = "help is-inline mr-2";
+    help.textContent = "Language:";
+    box.prepend(help);
   } else if (langs.length === 1) {
     el = document.createElement("input"); el.type = "hidden"; el.value = langs[0];
     const help = document.createElement("p"); help.className = "help mb-2";
-    help.append("Language: ", Object.assign(document.createElement("strong"), {textContent: langs[0]}),
-                " (the state's official language). Models answer in this language.");
+    help.append("Language: ", Object.assign(document.createElement("strong"), {textContent: langs[0]}));
     box.append(el, help);
   } else {
     el = document.createElement("input"); el.className = "input is-small mb-2";
@@ -335,6 +367,35 @@ function v2PickState(state) {
   el.name = "translated_language"; el.id = "translated_language";
 }
 {% endif %}
+
+async function v2MachineTranslate() {
+  const base = (document.getElementById("base_prompt_input") || {}).value || "";
+  if (!base.trim()) { alert("Write the base prompt first."); return; }
+  const langEl = document.getElementById("translated_language");
+  const language = langEl ? langEl.value.trim() : "";
+  if (!language) { alert("Set the language of the translated prompt first."); return; }
+  const ta = document.getElementById("translated_prompt_input");
+  if (ta.value.trim() && !confirm("Replace the current translated prompt with a fresh machine translation?")) return;
+  const btn = document.getElementById("mt_btn");
+  btn.classList.add("is-loading");
+  try {
+    const r = await fetch("{{ url_for('v2.translate') }}", {method: "POST", headers: {"Content-Type": "application/json"},
+                                                            body: JSON.stringify({text: base.trim(), language})});
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.error || r.status);
+    ta.value = data.text;
+    ta.dispatchEvent(new Event("input", {bubbles: true}));
+    document.getElementById("mt_text").value = data.text;
+    document.getElementById("mt_language").value = language;
+    document.getElementById("mt_notice_lang").textContent = ", " + language;
+    document.getElementById("mt_notice").classList.remove("is-hidden");
+    document.getElementById("mt_btn_row").classList.add("is-hidden");
+  } catch (e) {
+    alert("Machine translation failed: " + e.message);
+  } finally {
+    btn.classList.remove("is-loading");
+  }
+}
 
 async function v2Generate(slot, variant) {
   const prefix = `g_${slot}_${variant}`;
@@ -364,6 +425,14 @@ async function v2Generate(slot, variant) {
   } finally {
     btn.disabled = false; v2RenderPreview(out.id);
   }
+}
+
+// An unintelligible output carries no labels: hide them and keep them out of the POST.
+function v2ToggleUnintelligible(box) {
+  const fs = document.getElementById(`${box.dataset.unintelligibleFor}_labels`);
+  if (!fs) return;
+  fs.disabled = box.checked;
+  fs.classList.toggle("is-hidden", box.checked);
 }
 
 function unlockSlot(prefix, btn) {

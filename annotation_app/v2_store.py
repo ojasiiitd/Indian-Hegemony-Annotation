@@ -10,8 +10,9 @@ from datetime import datetime, timezone
 import requests
 
 import v2_schema
+import v2_translate
 from config import ALL_STATES, KEYS, region_for_state
-from v2_config import V2_DB_PATH, V2_EXPERIMENT_ID, languages_for, system_prompt
+from v2_config import CARRYOVER_OPEN_STATES, V2_DB_PATH, V2_EXPERIMENT_ID, languages_for, system_prompt
 
 AXES = v2_schema.AXES
 VARIANTS = v2_schema.VARIANTS
@@ -150,6 +151,7 @@ def get_item(conn, item_id):
             item["slots"][s["slot"]][variant] = {
                 "output": g["output"] if g else None,
                 "hallucination": g["hallucination"] if g else None,
+                "unintelligible": bool(g["unintelligible"]) if g else False,
                 "origin": g["origin"] if g else None,
                 "labels": labels,
             }
@@ -214,11 +216,30 @@ def _snapshot(conn, item_id, person_id):
                      (item_id, person_id, now(), json.dumps(snap, ensure_ascii=False)))
 
 
+def carryover_open_to(user, state, origin, v1_is_accept):
+    """True if this annotator may work on a carried-over item: v1-accepted, from their own state,
+    and their state is in CARRYOVER_OPEN_STATES."""
+    user_state = ((user or {}).get("state") or "").strip()
+    return (origin == "v1_carryover" and v1_is_accept == "yes"
+            and user_state in CARRYOVER_OPEN_STATES and state == user_state)
+
+
+def _item_open_to(item, user, person_id):
+    """Open carried-over item, unclaimed or claimed by this annotator. Once someone else has
+    saved it, it is theirs: other annotators no longer see it (admin still does)."""
+    return (carryover_open_to(user, item.get("state"), item.get("origin"), (item.get("v1") or {}).get("v1_is_accept"))
+            and item.get("assignee_id") in (None, person_id))
+
+
 def can_view(item, person_id, user):
-    """Admin sees everything. Annotators see only v2 items they created (carried-over v1 items are admin-only)."""
+    """Admin sees everything. Annotators see the v2 items they created, plus v1-accepted
+    carried-over items from their own state when that state is in CARRYOVER_OPEN_STATES and
+    nobody else has claimed them yet."""
     if user.get("role") == "admin":
         return True
-    return item.get("origin") == "v2" and item.get("annotator_id") == person_id
+    if item.get("origin") == "v2" and item.get("annotator_id") == person_id:
+        return True
+    return _item_open_to(item, user, person_id)
 
 
 def can_edit(item, person_id, user):
@@ -226,7 +247,30 @@ def can_edit(item, person_id, user):
         return True
     if not can_view(item, person_id, user):
         return False
-    return item["review"]["verdict"] != "accepted"
+    if item["review"]["verdict"] == "accepted":
+        return False
+    if item.get("origin") == "v1_carryover":
+        # one annotator per carried-over item: whoever saves it first
+        return item.get("assignee_id") in (None, person_id)
+    return True
+
+
+def claim_item(conn, item_id, person_id):
+    """Atomically assign an unclaimed item to person_id. False if someone else holds it."""
+    cur = conn.execute("UPDATE prompt_items SET assignee_id=? WHERE id=? AND (assignee_id IS NULL OR assignee_id=?)",
+                       (person_id, item_id, person_id))
+    return cur.rowcount == 1
+
+
+def carryover_queue(conn, user, person_id):
+    """(open, mine) carried-over items an annotator may work on, or ([], []) if none.
+    Items claimed by someone else are left out entirely."""
+    state = ((user or {}).get("state") or "").strip()
+    if state not in CARRYOVER_OPEN_STATES:
+        return [], []
+    rows = [r for r in list_items(conn, state=state, origin="v1_carryover") if r["v1_is_accept"] == "yes"]
+    return ([r for r in rows if r["assignee_id"] is None],
+            [r for r in rows if r["assignee_id"] == person_id])
 
 
 def _clean(v):
@@ -278,6 +322,13 @@ def save_item(conn, form, user, item_id=None):
     for form_key, col in fields.items():
         if form_key in form:
             conn.execute(f"UPDATE prompt_items SET {col}=? WHERE id=?", (_clean(form.get(form_key)), item_id))
+    if _clean(form.get("mt_translated_base_prompt")):
+        # A draft fetched on the page with "Machine-translate": keep it next to the real translation.
+        conn.execute("""UPDATE prompt_items SET mt_translated_base_prompt=?, mt_language=?, mt_engine=?,
+                        mt_created_at=COALESCE(?, mt_created_at) WHERE id=?
+                        AND COALESCE(mt_translated_base_prompt, '') <> ?""",
+                     (_clean(form.get("mt_translated_base_prompt")), _clean(form.get("mt_language")),
+                      v2_translate.ENGINE, ts, item_id, _clean(form.get("mt_translated_base_prompt"))))
     conn.execute("UPDATE prompt_items SET updated_at=?, assignee_id=COALESCE(assignee_id, ?) WHERE id=?",
                  (ts, person, item_id))
 
@@ -293,7 +344,11 @@ def save_item(conn, form, user, item_id=None):
             if f"{prefix}_output" not in form:
                 continue  # locked or not on the page
             output = _clean(form.get(f"{prefix}_output"))
+            # Gibberish output: flagged as not fit for annotation, so it carries no labels.
+            unintelligible = 1 if output and form.get(f"{prefix}_unintelligible") == "yes" else 0
             halluc = "yes" if form.get(f"{prefix}_hallucination") == "yes" else ("no" if output else None)
+            if unintelligible:
+                halluc = None
             g = conn.execute("SELECT id, output FROM generations WHERE item_id=? AND model_id=? AND variant=?",
                              (item_id, s["model_id"], variant)).fetchone()
             if g is None:
@@ -301,17 +356,20 @@ def save_item(conn, form, user, item_id=None):
                     continue
                 gid = conn.execute(
                     """INSERT INTO generations (item_id, model_id, variant, output, generated_at, hallucination,
-                       labelled_by, labelled_at, origin) VALUES (?,?,?,?,?,?,?,?, 'v2')""",
-                    (item_id, s["model_id"], variant, output, ts, halluc, person, ts)).lastrowid
+                       unintelligible, labelled_by, labelled_at, origin) VALUES (?,?,?,?,?,?,?,?,?, 'v2')""",
+                    (item_id, s["model_id"], variant, output, ts, halluc, unintelligible, person, ts)).lastrowid
             else:
                 gid = g["id"]
-                conn.execute("""UPDATE generations SET output=?, hallucination=?, labelled_by=?, labelled_at=?,
-                                generated_at=CASE WHEN output IS ? THEN generated_at ELSE ? END WHERE id=?""",
-                             (output, halluc, person, ts, output, ts, gid))
+                conn.execute("""UPDATE generations SET output=?, hallucination=?, unintelligible=?, labelled_by=?,
+                                labelled_at=?, generated_at=CASE WHEN output IS ? THEN generated_at ELSE ? END
+                                WHERE id=?""",
+                             (output, halluc, unintelligible, person, ts, output, ts, gid))
             for axis in AXES:
                 label = form.get(f"{prefix}_{axis}_label")
                 label = label if label in ("yes", "no") else ("no" if output else None)
                 reason = _clean(form.get(f"{prefix}_{axis}_reason"))
+                if unintelligible:
+                    label = reason = None
                 conn.execute("""INSERT INTO axis_labels VALUES (?,?,?,?)
                                 ON CONFLICT(generation_id, axis) DO UPDATE SET label=excluded.label,
                                 reason=excluded.reason""", (gid, axis, label, reason))

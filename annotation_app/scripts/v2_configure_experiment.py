@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Register models and set the 4 blinded slots of a v2 experiment.
 
-Example (the current placeholder set for testing):
+Example (the final set advised to the consortium on 2026-12-07):
   python annotation_app/scripts/v2_configure_experiment.py \
       --db annotation_app/data/portal_v2_dev.db \
-      --add-model "llama-3.3-70b|Llama 3.3 70B Instruct|meta-llama/llama-3.3-70b-instruct|1" \
-      --add-model "qwen3-235b|Qwen3 235B A22B 2507|qwen/qwen3-235b-a22b-2507|1" \
-      --slot 1=gpt-oss-120b --slot 2=deepseek-v3.2 --slot 3=llama-3.3-70b --slot 4=qwen3-235b \
-      --status active
+      --add-model "deepseek-v4-flash|DeepSeek-V4-Flash 0731|deepseek/deepseek-v4-flash-0731|1" \
+      --add-model "qwen3.5-122b-a10b|Qwen3.5-122B-A10B|qwen/qwen3.5-122b-a10b|1" \
+      --add-model "gemma-4-31b|Gemma 4 31B|google/gemma-4-31b-it|1" \
+      --slot 1=deepseek-v4-flash --slot 2=qwen3.5-122b-a10b --slot 3=gpt-oss-120b --slot 4=gemma-4-31b \
+      --description "Base + translated base, 4 open models (final, 2026-12-07)"
 
 Changing a slot does not move any stored outputs; outputs belong to models.
 """
@@ -30,6 +31,7 @@ def main():
                     help="id|display name|openrouter slug|open_weights(0/1)")
     ap.add_argument("--slot", action="append", default=[], help="N=model_id")
     ap.add_argument("--status", choices=["draft", "active", "closed"])
+    ap.add_argument("--description")
     args = ap.parse_args()
 
     if not os.path.exists(args.db):
@@ -59,6 +61,8 @@ def main():
             conn.execute("INSERT INTO experiment_slots VALUES (?,?,?)", (args.experiment, n, mid))
     if args.status:
         conn.execute("UPDATE experiments SET status=? WHERE id=?", (args.status, args.experiment))
+    if args.description:
+        conn.execute("UPDATE experiments SET description=? WHERE id=?", (args.description, args.experiment))
     conn.commit()
 
     print(f"experiment {args.experiment}:",

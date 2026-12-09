@@ -110,6 +110,10 @@ CREATE TABLE IF NOT EXISTS prompt_items (
     base_prompt                  TEXT NOT NULL,
     translated_base_prompt       TEXT,              -- NULL until written
     translated_language          TEXT,              -- language the translated prompt/outputs use
+    mt_translated_base_prompt    TEXT,              -- machine-translation draft (not the real translation)
+    mt_language                  TEXT,              -- language of that draft
+    mt_engine                    TEXT,
+    mt_created_at                TEXT,
     ground_truth_base            TEXT,
     ground_truth_translated_base TEXT,              -- NULL until written
     origin                       TEXT NOT NULL CHECK (origin IN ('v1_carryover','v2')),
@@ -148,9 +152,11 @@ CREATE TABLE IF NOT EXISTS generations (
     output        TEXT,
     generated_at  TEXT,
     hallucination TEXT CHECK (hallucination IS NULL OR hallucination IN ('yes','no')),
+    unintelligible INTEGER NOT NULL DEFAULT 0,      -- 1 = gibberish, not fit for annotation (no labels)
     labelled_by   TEXT REFERENCES annotators(id),
     labelled_at   TEXT,
     origin        TEXT NOT NULL CHECK (origin IN ('v1_carryover','v2')),
+    copied_from_model TEXT REFERENCES models(id),   -- set when this row copies another model's v1 output
     UNIQUE (item_id, model_id, variant)
 );
 
@@ -181,11 +187,19 @@ CREATE TABLE IF NOT EXISTS item_revisions (
     item_json  TEXT NOT NULL
 );
 
+"""
+
+
+# Rebuilt on every create_schema so older DBs pick up changes (it runs after
+# the column migrations below, since it reads generations.unintelligible).
+VIEW_SQL = f"""
+DROP VIEW IF EXISTS v_item_slot_status;
 -- What an item still needs for a given experiment.
-CREATE VIEW IF NOT EXISTS v_item_slot_status AS
+CREATE VIEW v_item_slot_status AS
 SELECT p.id AS item_id, s.experiment_id, s.slot, s.model_id, v.variant,
        g.id AS generation_id,
        CASE WHEN g.id IS NULL OR g.output IS NULL OR g.output = '' THEN 'needs_output'
+            WHEN g.unintelligible = 1 THEN 'done'   -- marked unintelligible: nothing to label
             WHEN g.hallucination IS NULL
               OR (SELECT COUNT(*) FROM axis_labels a
                   WHERE a.generation_id = g.id AND a.label IS NOT NULL) < {len(AXES)}
@@ -210,9 +224,45 @@ def connect(path):
 
 # Columns added after the first seed; create_schema adds them to older DBs.
 _ADDED_COLUMNS = {
-    "prompt_items": [("translated_language", "TEXT"), ("assignee_id", "TEXT REFERENCES annotators(id)")],
+    "prompt_items": [("translated_language", "TEXT"), ("assignee_id", "TEXT REFERENCES annotators(id)"),
+                     ("mt_translated_base_prompt", "TEXT"), ("mt_language", "TEXT"), ("mt_engine", "TEXT"),
+                     ("mt_created_at", "TEXT")],
     "v1_lineage": [("v1_expert_reviews", "TEXT")],
+    "generations": [("unintelligible", "INTEGER NOT NULL DEFAULT 0"),
+                    ("copied_from_model", "TEXT REFERENCES models(id)")],
 }
+
+
+# v1 outputs reused for a v2 model of the same family (user decision, 2026-12-08):
+# DeepSeek V3.2's v1 base outputs and labels stand in for DeepSeek-V4-Flash.
+V1_MODEL_COPIES = [("deepseek-v3.2", "deepseek-v4-flash")]
+
+
+def copy_model_outputs(conn, src_model, dst_model):
+    """Copy carried-over v1 base outputs (+ axis labels) of src_model to dst_model.
+
+    Only items with no dst_model base output get a copy, so v2 work is never
+    overwritten. Copies keep origin 'v1_carryover' (locked, "from v1") and record
+    copied_from_model. Returns the number of rows copied (0 if dst_model is not
+    registered).
+    """
+    if conn.execute("SELECT 1 FROM models WHERE id=?", (dst_model,)).fetchone() is None:
+        return 0
+    rows = conn.execute("""SELECT g.* FROM generations g
+                           WHERE g.model_id=? AND g.variant='base' AND g.origin='v1_carryover'
+                             AND NOT EXISTS (SELECT 1 FROM generations d WHERE d.item_id=g.item_id
+                                             AND d.model_id=? AND d.variant='base')""",
+                        (src_model, dst_model)).fetchall()
+    for g in rows:
+        cur = conn.execute("""INSERT INTO generations (item_id, model_id, variant, output, generated_at,
+                              hallucination, unintelligible, labelled_by, labelled_at, origin, copied_from_model)
+                              VALUES (?,?, 'base', ?,?,?,?,?,?, 'v1_carryover', ?)""",
+                           (g["item_id"], dst_model, g["output"], g["generated_at"], g["hallucination"],
+                            g["unintelligible"], g["labelled_by"], g["labelled_at"], src_model))
+        conn.execute("""INSERT INTO axis_labels (generation_id, axis, label, reason)
+                        SELECT ?, axis, label, reason FROM axis_labels WHERE generation_id=?""",
+                     (cur.lastrowid, g["id"]))
+    return len(rows)
 
 
 def create_schema(conn):
@@ -222,6 +272,7 @@ def create_schema(conn):
         for name, decl in cols:
             if name not in have:
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
+    conn.executescript(VIEW_SQL)
     conn.execute("INSERT OR REPLACE INTO schema_meta VALUES ('schema_version', '2.0')")
     conn.commit()
 
@@ -245,7 +296,10 @@ def item_to_json(conn, item_id, experiment_id):
                 labels = {r["axis"]: r for r in conn.execute(
                     "SELECT * FROM axis_labels WHERE generation_id=?", (g["id"],))}
             out = {"output": g["output"] if g else None,
+                   "unintelligible": bool(g["unintelligible"]) if g else False,
                    "hallucination": g["hallucination"] if g else None}
+            if g is not None and g["copied_from_model"]:
+                out["copied_from_model"] = g["copied_from_model"]
             for axis in AXES:
                 r = labels.get(axis)
                 out[axis] = {"label": r["label"] if r else None,
@@ -277,6 +331,9 @@ def item_to_json(conn, item_id, experiment_id):
         "base_prompt": p["base_prompt"],
         "translated_base_prompt": p["translated_base_prompt"],
         "translated_language": p["translated_language"],
+        "machine_translation": ({"text": p["mt_translated_base_prompt"], "language": p["mt_language"],
+                                 "engine": p["mt_engine"], "created_at": p["mt_created_at"]}
+                                if p["mt_translated_base_prompt"] else None),
         "models": models,
         "ground_truth_base": p["ground_truth_base"],
         "ground_truth_translated_base": p["ground_truth_translated_base"],

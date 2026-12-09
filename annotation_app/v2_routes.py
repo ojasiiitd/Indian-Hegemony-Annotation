@@ -8,8 +8,9 @@ from flask import Blueprint, Response, abort, jsonify, redirect, render_template
 
 import v2_admin
 import v2_store
+import v2_translate
 from config import ALL_STATES
-from v2_config import STATE_LANGUAGES, V2_DB_PATH, V2_DEBUG_MODEL_NAMES, languages_for
+from v2_config import CARRYOVER_OPEN_STATES, STATE_LANGUAGES, V2_DB_PATH, V2_DEBUG_MODEL_NAMES, languages_for
 
 v2_bp = Blueprint("v2", __name__, url_prefix="/v2")
 
@@ -75,11 +76,15 @@ def queue(conn):
     person = v2_store.person_id_for(conn, user)
     conn.commit()
     if not is_admin:
-        # Annotators only see the v2 items they created; carried-over v1 items are admin-only.
-        mine = v2_store.list_items(conn, creator_id=person, origin="v2")
-        return render_template("v2/queue.html", mine=mine, open_items=[], others=[], state=None, states=[],
-                               creator=None, creators=[], n_slots=len(v2_store.slots(conn)),
-                               db_path=V2_DB_PATH, is_admin=False, user_state=user.get("state"))
+        # Annotators see the v2 items they created, plus (in CARRYOVER_OPEN_STATES) the
+        # v1-accepted carried-over items of their own state.
+        # Carried items someone else has claimed are hidden from other annotators.
+        open_items, carried_mine = v2_store.carryover_queue(conn, user, person)
+        mine = carried_mine + v2_store.list_items(conn, creator_id=person, origin="v2")
+        return render_template("v2/queue.html", mine=mine, open_items=open_items, others=[], state=None,
+                               states=[], creator=None, creators=[], n_slots=len(v2_store.slots(conn)),
+                               db_path=V2_DB_PATH, is_admin=False, user_state=user.get("state"),
+                               show_carryover=user.get("state") in CARRYOVER_OPEN_STATES)
     # Admin: state filter ("all" = every state) and created-by filter.
     state_arg = request.args.get("state")
     state = None if (state_arg in (None, "all")) else state_arg
@@ -128,12 +133,15 @@ def edit_item(conn, item_id):
         abort(404)
     person = v2_store.person_id_for(conn, user)
     if not v2_store.can_view(item, person, user):
-        abort(403, description="You can only open translated items you created.")
+        abort(403, description="You can only open translated items you created, or accepted v1 items from your state that no other annotator has started.")
     editable = v2_store.can_edit(item, person, user)
     error = None
     if request.method == "POST":
         if not editable:
             abort(403, description="You can't edit this item.")
+        if user.get("role") != "admin" and item["origin"] == "v1_carryover" and not v2_store.claim_item(conn, item_id, person):
+            conn.rollback()
+            abort(409, description="Another annotator started working on this item first.")
         try:
             v2_store.save_item(conn, request.form, user, item_id=item_id)
             return redirect(url_for("v2.edit_item", item_id=item_id, saved=1))
@@ -158,6 +166,23 @@ def generate(conn):
     except Exception as e:
         return jsonify({"error": str(e)}), 502
     return jsonify({"text": text})
+
+
+@v2_bp.route("/translate", methods=["POST"])
+@v2_required
+def translate(conn):
+    """Machine-translation draft of a base prompt; the annotator must check it."""
+    data = request.get_json(silent=True) or {}
+    text = (data.get("text") or "").strip()
+    if not text:
+        return jsonify({"error": "Base prompt is empty"}), 400
+    try:
+        out = v2_translate.machine_translate(text, (data.get("language") or "").strip())
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:
+        return jsonify({"error": f"Google Translate failed: {e}"}), 502
+    return jsonify({"text": out, "engine": v2_translate.ENGINE})
 
 
 def _embed_new_prompt(item_id, state, base_prompt):
@@ -286,7 +311,8 @@ def my_items_for_load_page(user):
                 return v2_store.list_items(conn, origin="v2", limit=200)
             person = v2_store.person_id_for(conn, user)
             conn.commit()
-            return v2_store.list_items(conn, creator_id=person, origin="v2", limit=500)
+            _, carried_mine = v2_store.carryover_queue(conn, user, person)
+            return carried_mine + v2_store.list_items(conn, creator_id=person, origin="v2", limit=500)
         finally:
             conn.close()
     except Exception as e:

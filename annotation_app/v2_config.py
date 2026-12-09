@@ -12,6 +12,18 @@ V2_EXPERIMENT_ID = str(KEYS.get("V2_EXPERIMENT_ID") or "v2")
 # "Model N" on the v2 annotate page. Breaks blinding, so it must be False in production.
 V2_DEBUG_MODEL_NAMES = True
 
+# States whose annotators may continue carried-over v1 items (v1 verdict "accepted")
+# from their own state in v2 (user decision, 2026-12-09). Elsewhere those items stay admin-only.
+CARRYOVER_OPEN_STATES = {
+    "Andhra Pradesh",
+    "Bihar",
+    "Gujarat",
+    "Haryana",
+    "Maharashtra",
+    "Uttar Pradesh",
+    "West Bengal",
+}
+
 # Official language(s) per state. The first entry is the default; when a state
 # has several, the annotator picks one on the form.
 STATE_LANGUAGES = {
