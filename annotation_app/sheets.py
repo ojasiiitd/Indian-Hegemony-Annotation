@@ -316,30 +316,52 @@ def append_row(row: list):
         print("⚠️ Primary failed, ✅ backup written")
 
 
-def clear_sheet_data():
+def get_record_by_id(record_id: str):
+    """
+    Read one annotation from the primary worksheet, or None if it has no row.
+    Raises if the sheet can't be read, so callers never mistake that for "missing".
+    """
+    record_id = str(record_id or "").strip()
+    if not record_id:
+        return None
+
     _ensure_sheet_headers(_worksheet, HEADERS)
-    print("Clearing worksheet:", _worksheet.title)
-    rows = _worksheet.row_count
-    if rows > 1:
-        _worksheet.delete_rows(2, rows)
+    for row_number, cell in enumerate(_worksheet.col_values(1), start=1):
+        if row_number > 1 and str(cell).strip() == record_id:
+            row = _worksheet.row_values(row_number)
+            row += [""] * (len(HEADERS) - len(row))
+            return _row_map_to_record(dict(zip(HEADERS, row)))
+    return None
 
 
-def rebuild_sheet_from_records(records):
-    clear_sheet_data()
+def delete_rows_by_id(record_ids) -> list:
+    """
+    Delete only the rows with these annotation IDs from the primary worksheet.
+    Every other row is left alone, and the backup worksheet keeps its copy.
+    Returns the IDs deleted. An ID on more than one row is refused, because
+    those rows can be different annotations.
+    """
+    wanted = {str(i).strip() for i in record_ids if str(i).strip()}
+    if not wanted:
+        return []
 
-    rows = [json_to_row(r) for r in records]
+    rows_by_id = {}
+    for row_number, cell in enumerate(_worksheet.col_values(1), start=1):
+        cell = str(cell).strip()
+        if row_number > 1 and cell in wanted:
+            rows_by_id.setdefault(cell, []).append(row_number)
 
-    if not rows:
-        return
+    duplicated = sorted(i for i, rows in rows_by_id.items() if len(rows) > 1)
+    if duplicated:
+        raise ValueError(f"More than one row has ID {', '.join(duplicated)}; nothing was deleted")
 
-    # safety check
-    for row in rows:
-        if len(row) != len(HEADERS):
-            raise ValueError(
-                f"Row length {len(row)} != header length {len(HEADERS)}"
-            )
+    # Bottom to top, so earlier deletions don't shift the rows still to go.
+    deleted = []
+    for record_id, (row_number,) in sorted(rows_by_id.items(), key=lambda kv: kv[1], reverse=True):
+        _worksheet.delete_rows(row_number)
+        deleted.append(record_id)
+    return deleted
 
-    _worksheet.append_rows(rows, value_input_option="RAW")
 
 def update_row_by_id(record_id: str, row: list):
     """

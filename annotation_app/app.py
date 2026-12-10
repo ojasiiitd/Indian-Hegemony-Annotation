@@ -797,41 +797,37 @@ def _persist_annotation_record(record, editing_id=None):
     """
     Persist annotation exactly like confirm flow.
     Returns: (saved_annotation_id, mode) where mode is 'created' or 'updated'.
+
+    The verdict and review comments are the admin's: they are set only on
+    /admin/load/<id>. The annotation form posts back hidden copies that may be
+    out of date, so those are ignored in favour of what the sheet holds now.
     """
-    if editing_id:
-        records = load_records()
-        record_exists = any(r["id"] == editing_id for r in records)
+    existing_record = get_record_by_id(editing_id) if editing_id else None
 
-        # If stale editing_id leaked in session, fall back to creating a new row.
-        if not record_exists:
-            write_jsonl(record)
-            append_row(json_to_row(record))
-            _safe_upsert_prompt_embedding(record)
-            return record["id"], "created"
-
-        existing_record = next((r for r in records if r["id"] == editing_id), None)
-        record = _preserve_record_fields(
-            record,
-            existing_record,
-            ["expert_reviews", "isAccept", "annotator_addressed"],
-        )
-        record["id"] = editing_id
-        updated_records = []
-        for r in records:
-            if r["id"] == editing_id:
-                updated_records.append(record)
-            else:
-                updated_records.append(r)
-
-        rewrite_jsonl(updated_records)
-        update_row_by_id(editing_id, json_to_row(record))
+    # No editing_id, or a stale one leaked in session: create a new row.
+    if existing_record is None:
+        record["expert_reviews"] = ""
+        record["isAccept"] = ""
+        write_jsonl(record)
+        append_row(json_to_row(record))
         _safe_upsert_prompt_embedding(record)
-        return editing_id, "updated"
+        return record["id"], "created"
 
-    write_jsonl(record)
-    append_row(json_to_row(record))
+    record["id"] = editing_id
+    record["expert_reviews"] = existing_record.get("expert_reviews", "")
+    record["isAccept"] = existing_record.get("isAccept", "")
+    record = _preserve_record_fields(record, existing_record, ["annotator_addressed"])
+
+    update_row_by_id(editing_id, json_to_row(record))
+
+    # Keep the local copy in step, adding the record if it was missing there.
+    records = load_records()
+    if any(r["id"] == editing_id for r in records):
+        rewrite_jsonl([record if r["id"] == editing_id else r for r in records])
+    else:
+        write_jsonl(record)
     _safe_upsert_prompt_embedding(record)
-    return record["id"], "created"
+    return editing_id, "updated"
 
 
 def _has_text(value):
@@ -1700,28 +1696,19 @@ def admin_load_annotation(annotation_id):
 @admin_required
 def admin_delete():
     print("💀 admin_delete called")
-    delete_ids = request.form.getlist("delete_ids")
+    delete_ids = [i.strip() for i in request.form.getlist("delete_ids") if i.strip()]
+    if not delete_ids:
+        return redirect(url_for("admin"))
 
-    # if not delete_ids:
-    #     return redirect(url_for("admin"))
-
-    records = load_records()
-
-    # Filter out deleted records
-    remaining = [r for r in records if r["id"] not in delete_ids]
-    for deleted_id in delete_ids:
-        remove_prompt_embedding(deleted_id)
-
-    # Rewrite JSONL
-    rewrite_jsonl(remaining)
-
-    clear_sheet_data()
-
-    # Rebuild Google Sheet
     try:
-        rebuild_sheet_from_records(remaining)
+        deleted = set(delete_rows_by_id(delete_ids))
     except Exception as e:
-        print("Sheet rebuild failed:", e)
+        abort(500, description=f"Could not delete from Google Sheets: {e}")
+
+    if deleted:
+        rewrite_jsonl([r for r in load_records() if r["id"] not in deleted])
+        for deleted_id in deleted:
+            remove_prompt_embedding(deleted_id)
 
     return redirect(url_for("admin"))
 

@@ -215,10 +215,11 @@ WHERE p.deleted_at IS NULL;
 
 
 def connect(path):
-    conn = sqlite3.connect(path)
+    conn = sqlite3.connect(path, timeout=30)  # wait for another writer instead of failing
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
-    conn.execute("PRAGMA journal_mode = WAL")
+    # Not WAL: it needs shared memory, which PythonAnywhere's network storage doesn't support.
+    conn.execute("PRAGMA journal_mode = DELETE")
     return conn
 
 

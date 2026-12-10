@@ -8,9 +8,9 @@ from config import BASE_DIR, KEYS
 V2_DB_PATH = str(KEYS.get("V2_DB_PATH") or os.path.join(BASE_DIR, "data", "portal_v2_dev.db"))
 V2_EXPERIMENT_ID = str(KEYS.get("V2_EXPERIMENT_ID") or "v2")
 
-# DEBUG (temporary, remove before deployment): show the real model name next to
-# "Model N" on the v2 annotate page. Breaks blinding, so it must be False in production.
-V2_DEBUG_MODEL_NAMES = True
+# DEBUG: show the real model name next to "Model N" on the v2 annotate page.
+# Breaks blinding, so it must stay False in anything that is committed or deployed.
+V2_DEBUG_MODEL_NAMES = False
 
 # States whose annotators may continue carried-over v1 items (v1 verdict "accepted")
 # from their own state in v2 (user decision, 2026-12-09). Elsewhere those items stay admin-only.
