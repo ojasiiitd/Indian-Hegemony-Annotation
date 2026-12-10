@@ -6,14 +6,15 @@ BASE_DIR = Path(__file__).resolve().parent
 
 DATA_FILE = BASE_DIR / "static" / "annotations.jsonl"
 
-# All 28 states and 8 union territories. Region is the v1 grouping (the Northeast
+# All 28 states, plus Jammu and Kashmir and Ladakh. The other 6 union territories were
+# left out on 2026-12-10 (user decision). Region is the v1 grouping (the Northeast
 # states sit under "East"; v2 derives its own "Northeast" zone from the state).
 REGION_STATE_MAP = {
-    "East": ["West Bengal", "Arunachal Pradesh", "Assam", "Jharkhand", "Manipur", "Meghalaya", "Mizoram", "Nagaland", "Odisha", "Sikkim", "Tripura", "Andaman and Nicobar Islands"],
-    "North": ["Uttar Pradesh", "Bihar", "Haryana", "Himachal Pradesh", "Punjab", "Rajasthan", "Uttarakhand", "Jammu and Kashmir", "Ladakh", "Delhi", "Chandigarh"],
+    "East": ["West Bengal", "Arunachal Pradesh", "Assam", "Jharkhand", "Manipur", "Meghalaya", "Mizoram", "Nagaland", "Odisha", "Sikkim", "Tripura"],
+    "North": ["Uttar Pradesh", "Bihar", "Haryana", "Himachal Pradesh", "Punjab", "Rajasthan", "Uttarakhand", "Jammu and Kashmir", "Ladakh"],
     "Central": ["Madhya Pradesh", "Chhattisgarh"],
-    "South": ["Andhra Pradesh", "Telangana", "Karnataka", "Kerala", "Tamil Nadu", "Puducherry", "Lakshadweep"],
-    "West": ["Maharashtra", "Gujarat", "Goa", "Dadra and Nagar Haveli and Daman and Diu"]
+    "South": ["Andhra Pradesh", "Telangana", "Karnataka", "Kerala", "Tamil Nadu"],
+    "West": ["Maharashtra", "Gujarat", "Goa"]
 }
 
 ALL_STATES = sorted(s for states in REGION_STATE_MAP.values() for s in states)

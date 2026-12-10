@@ -14,7 +14,7 @@ ENGINE = "google-translate (free gtx endpoint)"
 URL = "https://translate.googleapis.com/translate_a/single"
 
 # Language names used in STATE_LANGUAGES -> Google Translate codes.
-# Not supported by Google (no draft offered): Kashmiri, Khasi, Garo, Bhoti, Purgi, Kokborok.
+# Not supported by Google (no draft offered): Khasi, Ladakhi.
 LANGUAGE_CODES = {
     "Assamese": "as",
     "Bengali": "bn",
