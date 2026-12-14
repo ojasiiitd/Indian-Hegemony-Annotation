@@ -136,6 +136,8 @@ def get_item(conn, item_id):
     review = conn.execute("""SELECT r.*, a.display_name AS reviewer_name FROM expert_reviews r
                              LEFT JOIN annotators a ON a.id=r.expert_reviewer_id
                              WHERE r.item_id=?""", (item_id,)).fetchone()
+    sub_by = conn.execute("SELECT display_name FROM annotators WHERE id=?", (item.get("submitted_by"),)).fetchone()
+    item["submitted_by_name"] = sub_by[0] if sub_by else None
     item["review"] = dict(review) if review else {"verdict": "pending", "comments": None,
                                                   "annotator_addressed": 0}
     item["slots"] = {}
@@ -177,6 +179,7 @@ def list_items(conn, state=None, annotator_id=None, verdict=None, origin=None, l
         SELECT p.id, p.state, p.origin, p.base_prompt, l.v1_is_accept, p.translated_base_prompt, p.updated_at,
                a.display_name AS annotator_name, s.display_name AS assignee_name, p.assignee_id,
                COALESCE(r.verdict, 'pending') AS verdict, COALESCE(r.annotator_addressed, 0) AS addressed,
+               p.submitted_at,
                SUM(st.variant='base' AND st.status='done') AS base_done,
                SUM(st.variant='translated_base' AND st.status='done') AS trans_done,
                (SELECT COUNT(*) FROM experiment_slots WHERE experiment_id=?) AS n_slots
@@ -249,6 +252,8 @@ def can_edit(item, person_id, user):
         return False
     if item["review"]["verdict"] == "accepted":
         return False
+    if item.get("submitted_at"):
+        return False  # submitted: locked until the reviewer responds (needs_restructuring reopens it)
     if item.get("origin") == "v1_carryover":
         # one annotator per carried-over item: whoever saves it first
         return item.get("assignee_id") in (None, person_id)
@@ -381,6 +386,41 @@ def save_item(conn, form, user, item_id=None):
     return item_id
 
 
+def completion_problems(conn, item_id):
+    """What an item still lacks before it can be submitted; [] when it is complete."""
+    p = conn.execute("""SELECT translated_base_prompt, ground_truth_base, ground_truth_translated_base
+                        FROM prompt_items WHERE id=?""", (item_id,)).fetchone()
+    problems = []
+    if not (p["translated_base_prompt"] or "").strip():
+        problems.append("the translated base prompt")
+    for row in conn.execute("""SELECT slot, variant, status FROM v_item_slot_status
+                               WHERE item_id=? AND experiment_id=? ORDER BY slot, variant""",
+                            (item_id, V2_EXPERIMENT_ID)):
+        if row["status"] != "done":
+            side = "base" if row["variant"] == "base" else "translated"
+            what = "an output" if row["status"] == "needs_output" else "all labels"
+            problems.append(f"Model {row['slot']} ({side}): {what}")
+    if not (p["ground_truth_base"] or "").strip():
+        problems.append("the base ground truth")
+    if not (p["ground_truth_translated_base"] or "").strip():
+        problems.append("the translated ground truth")
+    return problems
+
+
+def submit_item(conn, item_id, user):
+    """Mark a complete item as submitted for expert review. Returns the missing parts ([] on success)."""
+    problems = completion_problems(conn, item_id)
+    if problems:
+        return problems
+    conn.execute("UPDATE prompt_items SET submitted_at=?, submitted_by=? WHERE id=?",
+                 (now(), person_id_for(conn, user), item_id))
+    # A resubmission after "needs restructuring" means the feedback was addressed.
+    conn.execute("UPDATE expert_reviews SET annotator_addressed=1 WHERE item_id=? AND verdict='needs_restructuring'",
+                 (item_id,))
+    conn.commit()
+    return []
+
+
 def save_review(conn, item_id, user, verdict, comments):
     if verdict not in VERDICTS:
         raise ValueError("unknown verdict")
@@ -392,4 +432,7 @@ def save_review(conn, item_id, user, verdict, comments):
                     comments=excluded.comments, verdict=excluded.verdict,
                     annotator_addressed=0, reviewed_at=excluded.reviewed_at""",
                  (item_id, person, _clean(comments), verdict, now()))
+    if verdict == "needs_restructuring":
+        # Hand it back: the annotator can edit and submit again.
+        conn.execute("UPDATE prompt_items SET submitted_at=NULL, submitted_by=NULL WHERE id=?", (item_id,))
     conn.commit()

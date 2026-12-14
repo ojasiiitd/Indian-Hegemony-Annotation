@@ -227,7 +227,9 @@ def connect(path):
 _ADDED_COLUMNS = {
     "prompt_items": [("translated_language", "TEXT"), ("assignee_id", "TEXT REFERENCES annotators(id)"),
                      ("mt_translated_base_prompt", "TEXT"), ("mt_language", "TEXT"), ("mt_engine", "TEXT"),
-                     ("mt_created_at", "TEXT")],
+                     ("mt_created_at", "TEXT"),
+                     # Submit: the annotator says the item is complete and ready for expert review.
+                     ("submitted_at", "TEXT"), ("submitted_by", "TEXT REFERENCES annotators(id)")],
     "v1_lineage": [("v1_expert_reviews", "TEXT")],
     "generations": [("unintelligible", "INTEGER NOT NULL DEFAULT 0"),
                     ("copied_from_model", "TEXT REFERENCES models(id)")],
@@ -339,6 +341,7 @@ def item_to_json(conn, item_id, experiment_id):
         "ground_truth_base": p["ground_truth_base"],
         "ground_truth_translated_base": p["ground_truth_translated_base"],
         "references": refs,
+        "submitted_at": p["submitted_at"],
         "expert_review": review,
     }
 

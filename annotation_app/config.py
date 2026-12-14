@@ -17,6 +17,11 @@ REGION_STATE_MAP = {
     "West": ["Maharashtra", "Gujarat", "Goa"]
 }
 
+# Closed sections (user decision, 2026-12-14): v2 (Translate) is the only open annotation work.
+# When False, the nav item is greyed out and its routes redirect to the v2 queue (GET) or refuse (POST).
+V1_ANNOTATION_OPEN = False   # Identity (v1) annotation: Annotate, the v1 form and its saves
+PEER_REVIEW_OPEN = False     # the Review tab (inter-annotator review)
+
 ALL_STATES = sorted(s for states in REGION_STATE_MAP.values() for s in states)
 
 

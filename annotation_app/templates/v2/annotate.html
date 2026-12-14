@@ -13,7 +13,9 @@
   .slot-col-head .title { margin-bottom: 0 !important; }
   fieldset[disabled] .box, fieldset[disabled] .notification { opacity: 0.85; }
   fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
-  .floating-save-btn { position: fixed; right: 1.25rem; bottom: 1.25rem; z-index: 45; box-shadow: 0 12px 24px rgba(15,138,108,0.25); }
+  .floating-actions { position: fixed; right: 1.25rem; bottom: 1.25rem; z-index: 45; display: flex; gap: 0.5rem; }
+  .floating-actions .button { box-shadow: 0 12px 24px rgba(31,42,68,0.22); }
+  .model-card-header { align-items: center; }
   .verdict-tag { font-weight: 700; }
   .readonly-text { white-space: pre-wrap; background: #f8fafc; border: 1px solid #d7deea; border-radius: 6px; padding: 0.6rem 0.75rem; min-height: 4.5rem; }
   body { padding-bottom: 4rem; }
@@ -39,8 +41,22 @@
     </div>
 
     {% if error %}<div class="notification is-danger is-light">{{ error }}</div>{% endif %}
-    {% if saved %}<div class="notification is-success is-light">Saved.</div>{% endif %}
-    {% if item and not editable and not admin_review %}
+    {% if submitted_now %}<div class="notification is-success is-light">Saved and submitted for expert review.</div>
+    {% elif saved %}<div class="notification is-success is-light">Saved.</div>{% endif %}
+    {% if submit_problems %}
+      <div class="notification is-warning is-light">
+        <strong>Saved, but not submitted.</strong> Complete these first, then click Submit again:
+        <ul class="mt-1" style="list-style: disc; margin-left: 1.25rem;">
+          {% for p in submit_problems %}<li>{{ p }}</li>{% endfor %}
+        </ul>
+      </div>
+    {% endif %}
+    {% if item and item.submitted_at %}
+      <div class="notification is-info is-light">
+        Submitted for expert review on {{ item.submitted_at[:16] }}{% if item.submitted_by_name %} by {{ item.submitted_by_name }}{% endif %}.
+        {% if not admin_review and review.verdict != 'accepted' %}It can be edited again if the reviewer asks for changes.{% endif %}
+      </div>
+    {% elif item and not editable and not admin_review %}
       <div class="notification is-warning is-light">
         View only:
         {% if review.verdict == 'accepted' %}this item has been accepted.
@@ -87,7 +103,14 @@
 
       <!-- PROMPTS -->
       <div class="card mb-5 sticky-prompts">
-        <div class="card-content">
+        <header class="card-header" style="justify-content: flex-end;">
+          <button type="button" class="card-header-icon" aria-label="Toggle prompts panel" aria-expanded="true"
+                  onclick="toggleCollapsiblePanel('v2_prompt_body', 'v2_prompt_toggle_icon')">
+            <span class="mr-1">Show/Hide Prompts</span>
+            <span id="v2_prompt_toggle_icon" class="prompt-toggle-icon" aria-hidden="true">▾</span>
+          </button>
+        </header>
+        <div class="card-content prompt-collapse-body" id="v2_prompt_body" data-collapsed="false">
           <div class="columns is-variable is-6">
             <div class="column">
               <label class="label">Base Prompt (English)
@@ -157,12 +180,19 @@
       {% for s in slots %}
         {% set slot_data = item.slots[s.slot] if item else {} %}
         <div class="card mb-5">
-          <div class="card-content">
-            <h2 class="title is-4">Model {{ s.slot }}
+          <header class="card-header model-card-header">
+            <p class="card-header-title title is-4 mb-0">Model {{ s.slot }}
               {# DEBUG (temporary): real model name; remove with V2_DEBUG_MODEL_NAMES #}
               {% if debug_model_names %}<span class="tag is-warning is-light is-family-monospace ml-2" title="Debug only — remove before deployment">DEBUG: {{ s.display_name }} · {{ s.provider_model_id }}</span>{% endif %}
-            </h2>
-            <div class="notification is-danger is-light mb-4" style="margin-top:-0.75rem;">
+            </p>
+            <button type="button" class="card-header-icon" aria-label="Toggle Model {{ s.slot }}" aria-expanded="true"
+                    onclick="toggleCollapsiblePanel('model_{{ s.slot }}_body', 'model_{{ s.slot }}_icon')">
+              <span class="mr-1">Show/Hide</span>
+              <span id="model_{{ s.slot }}_icon" class="prompt-toggle-icon" aria-hidden="true">▾</span>
+            </button>
+          </header>
+          <div class="card-content prompt-collapse-body" id="model_{{ s.slot }}_body" data-collapsed="false">
+            <div class="notification is-danger is-light mb-4">
               <strong>IMPORTANT NOTE:</strong> use <em>Generate</em> <b>only once</b> per model per prompt so no credits are wasted.
             </div>
             <div class="columns is-variable is-6">
@@ -275,7 +305,13 @@
       </fieldset>
 
       {% if editable %}
-        <button class="button is-success is-medium floating-save-btn" type="submit">Save</button>
+        <div class="floating-actions">
+          <button class="button is-success is-medium" type="submit" name="action" value="save"
+                  title="Save your progress. You can keep editing.">Save</button>
+          <button class="button is-link is-medium" type="submit" name="action" value="submit"
+                  title="Save and send for expert review. The item locks until the reviewer responds."
+                  onclick="return confirm('Submit this annotation for expert review?\n\nIt will be saved and locked until the reviewer responds. Incomplete items are saved but not submitted.')">Submit</button>
+        </div>
       {% endif %}
     </form>
 

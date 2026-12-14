@@ -120,7 +120,7 @@ def new_item(conn):
             return page(request.form, str(e)), 400
         _embed_new_prompt(item_id, v2_store.new_item_state(user, request.form.get("state")),
                           request.form.get("base_prompt"))
-        return redirect(url_for("v2.edit_item", item_id=item_id, saved=1))
+        return _after_save(conn, item_id, user)
     return page({})
 
 
@@ -144,12 +144,23 @@ def edit_item(conn, item_id):
             abort(409, description="Another annotator started working on this item first.")
         try:
             v2_store.save_item(conn, request.form, user, item_id=item_id)
-            return redirect(url_for("v2.edit_item", item_id=item_id, saved=1))
+            return _after_save(conn, item_id, user)
         except ValueError as e:
             error = str(e)
+    submit_state = request.args.get("submit")
     return render_template("v2/annotate.html", item=item, form={}, slots=v2_store.slots(conn),
                            editable=editable, languages=item["languages"], user=user, error=error,
-                           saved=request.args.get("saved") == "1")
+                           saved=request.args.get("saved") == "1", submitted_now=submit_state == "ok",
+                           submit_problems=(v2_store.completion_problems(conn, item_id)
+                                            if submit_state == "missing" and editable else None))
+
+
+def _after_save(conn, item_id, user):
+    """After a save: with the Submit button, also submit for review if the item is complete."""
+    if request.form.get("action") != "submit":
+        return redirect(url_for("v2.edit_item", item_id=item_id, saved=1))
+    missing = v2_store.submit_item(conn, item_id, user)
+    return redirect(url_for("v2.edit_item", item_id=item_id, saved=1, submit="missing" if missing else "ok"))
 
 
 @v2_bp.route("/generate", methods=["POST"])
@@ -219,16 +230,18 @@ def admin_list(conn):
         page = max(int(request.args.get("page", "1")), 1)
     except ValueError:
         page = 1
-    pages = max((len(filtered) + ADMIN_PAGE_SIZE - 1) // ADMIN_PAGE_SIZE, 1)
+    # A single state is shown whole (a few hundred items at most); otherwise 100 a page.
+    page_size = max(len(filtered), 1) if filters["state"] else ADMIN_PAGE_SIZE
+    pages = max((len(filtered) + page_size - 1) // page_size, 1)
     page = min(page, pages)
-    page_rows = filtered[(page - 1) * ADMIN_PAGE_SIZE: page * ADMIN_PAGE_SIZE]
+    page_rows = filtered[(page - 1) * page_size: page * page_size]
     creators, assignees = v2_admin.people_options(rows)
-    states = ALL_STATES
+    states = sorted({r["state"] for r in rows if r["state"]})  # only states that have items
     return render_template(
         "v2/admin_list.html", rows=page_rows, filters=filters, summary=v2_admin.summary(filtered),
         dashboard=v2_admin.dashboard(conn, rows), states=states, creators=creators, assignees=assignees,
         sorts=v2_admin.SORTS, completion=v2_admin.COMPLETION, verdict_labels=v2_admin.VERDICT_LABELS,
-        page=page, pages=pages, page_size=ADMIN_PAGE_SIZE, total=len(filtered),
+        page=page, pages=pages, page_size=page_size, total=len(filtered),
         qs=_filter_qs(filters), filtered_any=any(filters[k] for k in filters if k != "sort"),
         page_url=lambda p: f"{url_for('v2.admin_list')}?{_filter_qs(filters, page=p)}",
         quick_url=lambda **kw: f"{url_for('v2.admin_list')}?{_filter_qs({**filters, **kw})}",

@@ -164,6 +164,28 @@ STATE_REVIEW_ASSIGNMENT_CONFIGS = {
     },
 }
 
+V1_ANNOTATION_ENDPOINTS = {"annotate", "freshannotate", "save_annotation_draft", "confirm",
+                           "generate_gemini", "generate_gpt", "generate_llama", "generate_deepseek"}
+PEER_REVIEW_ENDPOINTS = {"prompt_review", "review_annotation", "submit_review"}
+app.jinja_env.globals.update(V1_ANNOTATION_OPEN=V1_ANNOTATION_OPEN, PEER_REVIEW_OPEN=PEER_REVIEW_OPEN)
+
+
+@app.before_request
+def block_closed_sections():
+    """Closed sections: pages go to the v2 queue, saves are refused."""
+    endpoint = request.endpoint or ""
+    closed = ((endpoint in V1_ANNOTATION_ENDPOINTS and not V1_ANNOTATION_OPEN)
+              or (endpoint in PEER_REVIEW_ENDPOINTS and not PEER_REVIEW_OPEN))
+    if not closed or "user" not in session:
+        return None
+    if request.method == "GET":
+        return redirect(url_for("v2.queue"))
+    message = "This section is closed. Only translated (v2) annotation is open."
+    if request.is_json or endpoint == "save_annotation_draft" or endpoint.startswith("generate_"):
+        return jsonify({"ok": False, "error": message}), 403
+    abort(403, description=message)
+
+
 @app.before_request
 def validate_session():
     try:
@@ -1805,6 +1827,8 @@ def load_annotation():
     if request.method == "POST":
         annotation_id = request.form.get("annotation_id", "").strip()
         load_mode = request.form.get("load_mode", "edit")
+        if not V1_ANNOTATION_OPEN:
+            load_mode = "view"  # v1 annotation is closed: open read-only
 
         if not annotation_id:
             return render_template(

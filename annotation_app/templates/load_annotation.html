@@ -157,8 +157,8 @@
                      required>
             </div>
             <div class="control">
-              <input type="hidden" name="load_mode" value="edit">
-              <button class="button is-link" type="submit">Load</button>
+              <input type="hidden" name="load_mode" value="{{ 'edit' if V1_ANNOTATION_OPEN else 'view' }}">
+              <button class="button is-link" type="submit">{{ "Load" if V1_ANNOTATION_OPEN else "View" }}</button>
             </div>
           </div>
         </form>
@@ -219,11 +219,16 @@
                     <input type="hidden"
                            name="annotation_id"
                            value="{{ r.id }}">
+                    {% if V1_ANNOTATION_OPEN %}
                     <input type="hidden" name="load_mode" value="edit">
                     <button class="button is-small is-link is-light"
                             {% if reviewed_by >= 1 and r._acceptance_status != "needs_restructuring" %}disabled{% endif %}>
                       Edit
                     </button>
+                    {% else %}
+                    <input type="hidden" name="load_mode" value="view">
+                    <button class="button is-small is-light" title="Identity (v1) annotation is closed">View</button>
+                    {% endif %}
                   </form>
                 </td>
 

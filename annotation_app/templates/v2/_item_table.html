@@ -15,7 +15,7 @@
   <tbody>
     {% for r in rows %}
     <tr>
-      <td><span class="prompt-cell" title="{{ r.base_prompt }}">{{ r.base_prompt }}</span>
+      <td><span class="prompt-cell">{{ r.base_prompt }}</span>
         {% if not r.translated_base_prompt %}<span class="tag is-light is-small ml-1">no translation yet</span>{% endif %}</td>
       {% if show_people %}<td>{{ r.state }}</td><td>{{ r.annotator_name or "—" }}</td><td>{{ r.assignee_name or "—" }}</td>{% endif %}
       <td>{% if r.origin == 'v1_carryover' %}<span class="v2-badge from-v1" title="v1 verdict: {{ r.v1_is_accept or 'pending' }}">from v1</span>{% else %}<span class="v2-badge new-v2">v2</span>{% endif %}</td>
@@ -25,7 +25,8 @@
         {% if r.verdict == 'accepted' %}<span class="tag is-success is-light">Accepted</span>
         {% elif r.verdict == 'needs_restructuring' %}<span class="tag is-warning is-light">Restructure{% if r.addressed %} ✓{% endif %}</span>
         {% elif r.verdict == 'rejected' %}<span class="tag is-danger is-light">Rejected</span>
-        {% else %}<span class="tag is-light">Pending</span>{% endif %}
+        {% elif r.submitted_at %}<span class="tag is-info is-light">Submitted</span>
+        {% else %}<span class="tag is-light">Not submitted</span>{% endif %}
       </td>
       <td><a class="button is-small is-link is-light" href="{{ url_for(link_endpoint, item_id=r.id) }}">Open</a></td>
     </tr>

@@ -30,6 +30,8 @@
   details.dash > summary::-webkit-details-marker { display: none; }
   details.dash > summary::after { content: " ▾"; color: #6b7280; }
   details.dash:not([open]) > summary::after { content: " ▸"; }
+  tr.state-row { cursor: pointer; }
+  tr.state-row.is-selected td { background: #eef1fb; font-weight: 600; }
 </style>
 {% endblock %}
 
@@ -59,32 +61,44 @@
         <summary class="title is-5 mb-3">Dashboard</summary>
         <div class="stat-grid mt-1">
           <div><div class="stat-tile"><div class="k">Items</div><div class="v">{{ t["items"] }}</div>
-            <div class="s">{{ t.carried }} from v1 · {{ t.new_v2 }} new · {{ t.states }} of {{ dashboard.states|length }} states/UTs</div></div></div>
-          <div><div class="stat-tile"><div class="k">Complete</div><div class="v">{{ t.complete }}</div>
-            <div class="s">{{ t.in_progress }} in progress · {{ t.not_started }} not started</div></div></div>
+            <div class="s">{{ t.carried }} from v1 · {{ t.new_v2 }} new · {{ t.states }} state{{ "" if t.states == 1 else "s" }}</div></div></div>
+          <div><div class="stat-tile"><div class="k">Submitted</div><div class="v">{{ t.submitted }}</div>
+            <div class="s">{{ t.worked_on }} worked on · {{ t.complete }} complete</div></div></div>
           <div><div class="stat-tile {% if t.awaiting_review %}is-attention{% endif %}"><div class="k">Awaiting review</div><div class="v">{{ t.awaiting_review }}</div>
-            <div class="s"><a href="{{ url_for('v2.admin_list', completion='complete', verdict='pending') }}">complete &amp; not yet reviewed →</a></div></div></div>
-          <div><div class="stat-tile"><div class="k">v2 outputs labelled</div><div class="v">{{ t.v2_outputs }}</div>
-            <div class="s">by {{ t.active_annotators }} active annotator{{ "" if t.active_annotators == 1 else "s" }}</div></div></div>
+            <div class="s"><a href="{{ url_for('v2.admin_list', submitted='awaiting') }}#results">submitted &amp; not yet reviewed →</a></div></div></div>
+          <div><div class="stat-tile"><div class="k">Not started</div><div class="v">{{ t.not_started }}</div>
+            <div class="s">{{ t.in_progress }} in progress</div></div></div>
         </div>
 
-        <div class="columns is-variable is-5 mt-2">
-          <div class="column is-7">
+        <!-- Daily progress: its own row -->
+        <div class="mt-5">
+          <p class="has-text-weight-semibold mb-2">Daily progress · annotations</p>
+          {% if dashboard.daily %}
+            <div style="position: relative; height: 260px;"><canvas id="dailyChart"></canvas></div>
+          {% else %}
+            <p class="has-text-grey is-size-7">No v2 annotation work yet.</p>
+          {% endif %}
+        </div>
+
+        <div class="columns is-variable is-5 mt-4">
+          <div class="column is-12">
             <p class="has-text-weight-semibold mb-2">Progress by state
               <span class="is-size-7 has-text-grey"><span class="legend-dot" style="background:#0f8a6c"></span>complete<span class="legend-dot" style="background:#f2b33d"></span>in progress<span class="legend-dot" style="background:#eef1f6;border:1px solid #d7deea"></span>not started</span></p>
+            <p class="help mb-2">Click a state to list all of its items below.</p>
             <div class="table-container">
-            <table class="table is-fullwidth is-narrow admin-table">
-              <thead><tr><th>State</th><th class="num">Items</th><th style="width:38%">Progress</th><th class="num">Translated prompt</th><th class="num">Reviewed</th><th class="num">Accepted</th></tr></thead>
+            <table class="table is-fullwidth is-narrow is-hoverable admin-table">
+              <thead><tr><th>State</th><th class="num">Items</th><th style="width:38%">Progress</th><th class="num">Translated prompt</th><th class="num">Submitted</th><th class="num">Reviewed</th><th class="num">Accepted</th></tr></thead>
               <tbody>
               {% for s in dashboard.states %}
-                <tr>
-                  <td><a href="{{ url_for('v2.admin_list', state=s.state) }}">{{ s.state }}</a></td>
+                <tr class="state-row {% if s.state == filters.state %}is-selected{% endif %}"
+                    onclick="window.location='{{ url_for('v2.admin_list', state=s.state) }}#results'">
+                  <td><a href="{{ url_for('v2.admin_list', state=s.state) }}#results">{{ s.state }}</a></td>
                   <td class="num">{{ s['items'] }}</td>
-                  <td>{% if s['items'] %}<div class="bar" title="{{ s.complete }} complete, {{ s.in_progress }} in progress, {{ s.not_started }} not started">
+                  <td><div class="bar" title="{{ s.complete }} complete, {{ s.in_progress }} in progress, {{ s.not_started }} not started">
                     <span class="c" style="width:{{ (100 * s.complete / s['items']) | round(1) }}%"></span>
-                    <span class="p" style="width:{{ (100 * s.in_progress / s['items']) | round(1) }}%"></span></div>
-                    {% else %}<a class="is-size-7" href="{{ url_for('v2.new_item', state=s.state) }}">+ New item</a>{% endif %}</td>
+                    <span class="p" style="width:{{ (100 * s.in_progress / s['items']) | round(1) }}%"></span></div></td>
                   <td class="num">{{ s.translated_prompt }}</td>
+                  <td class="num">{{ s.submitted }}</td>
                   <td class="num">{{ s.reviewed }}</td>
                   <td class="num">{{ s.accepted }}</td>
                 </tr>
@@ -92,25 +106,6 @@
               </tbody>
             </table>
             </div>
-          </div>
-          <div class="column is-5">
-            <p class="has-text-weight-semibold mb-2">Daily v2 outputs labelled</p>
-            {% if dashboard.daily %}
-              <canvas id="dailyChart" height="170"></canvas>
-            {% else %}
-              <p class="has-text-grey is-size-7">No v2 outputs yet.</p>
-            {% endif %}
-            <p class="has-text-weight-semibold mt-4 mb-2">Annotators active in v2</p>
-            {% if dashboard.people %}
-            <div class="table-container" style="max-height: 240px; overflow-y: auto;">
-            <table class="table is-fullwidth is-narrow admin-table">
-              <thead><tr><th>Name</th><th class="num">Working on</th><th class="num">Outputs</th><th class="num">Complete</th><th class="num">Accepted</th></tr></thead>
-              <tbody>{% for p in dashboard.people %}
-                <tr><td>{{ p.name }}</td><td class="num">{{ p.working_on }}</td><td class="num">{{ p.v2_outputs }}</td><td class="num">{{ p.completed }}</td><td class="num">{{ p.accepted }}</td></tr>
-              {% endfor %}</tbody>
-            </table>
-            </div>
-            {% else %}<p class="has-text-grey is-size-7">Nobody has started v2 work yet.</p>{% endif %}
           </div>
         </div>
       </details>
@@ -151,6 +146,13 @@
               <option value="">Any</option>
               {% for k, label in completion.items() %}<option value="{{ k }}" {% if k == filters.completion %}selected{% endif %}>{{ label }}</option>{% endfor %}
             </select></div></div>
+          <div class="column is-3"><label class="label is-small">Submitted</label>
+            <div class="select is-small is-fullwidth"><select name="submitted">
+              <option value="">Any</option>
+              <option value="awaiting" {% if filters.submitted == 'awaiting' %}selected{% endif %}>Submitted, awaiting review</option>
+              <option value="yes" {% if filters.submitted == 'yes' %}selected{% endif %}>Submitted</option>
+              <option value="no" {% if filters.submitted == 'no' %}selected{% endif %}>Not submitted</option>
+            </select></div></div>
           <div class="column is-3"><label class="label is-small">Origin</label>
             <div class="select is-small is-fullwidth"><select name="origin">
               <option value="">Any</option>
@@ -169,9 +171,10 @@
     </div></div>
 
     <!-- RESULTS -->
-    <div class="card mb-5"><div class="card-content">
+    <div class="card mb-5" id="results"><div class="card-content">
       <div style="display:flex; gap:0.75rem; align-items:center; justify-content:space-between; flex-wrap:wrap;" class="mb-3">
-        <h2 class="title is-5 mb-0">Results <span class="tag is-light">{{ total }}</span></h2>
+        <h2 class="title is-5 mb-0">Results{% if filters.state %} · {{ filters.state }}{% endif %} <span class="tag is-light">{{ total }}</span>
+          {% if filters.state %}<a class="is-size-7 has-text-weight-normal ml-2" href="{{ quick_url(state='', page='') }}#results">show all states</a>{% endif %}</h2>
         <div class="buttons mb-0">
           <a class="button is-success is-light is-small mb-0" href="{{ url_for('v2.admin_export', fmt='csv') }}?{{ qs }}">Download these (CSV)</a>
           <a class="button is-success is-light is-small mb-0" href="{{ url_for('v2.admin_export', fmt='jsonl') }}?{{ qs }}">Download these (JSONL)</a>
@@ -182,7 +185,7 @@
         {% for v, label, n in chips %}
           <a class="chip {% if filters.verdict == v %}is-on{% endif %}" href="{{ quick_url(verdict=v, page='') }}">{{ label }} <span class="n">{{ n }}</span></a>
         {% endfor %}
-        <span class="chip" title="Complete and not yet reviewed">Awaiting review <span class="n">{{ summary.awaiting_review }}</span></span>
+        <a class="chip {% if filters.submitted == 'awaiting' %}is-on{% endif %}" href="{{ quick_url(submitted='' if filters.submitted == 'awaiting' else 'awaiting', page='') }}#results" title="Submitted and not yet reviewed">Awaiting review <span class="n">{{ summary.awaiting_review }}</span></a>
         {% if summary.needs_restructuring %}<span class="chip" title="Restructure requests the annotator marked as addressed">Addressed <span class="n">{{ summary.addressed }}</span></span>{% endif %}
       </div>
 
@@ -216,7 +219,8 @@
             <td class="num"><span class="mini-bar"><span style="width:{{ 100 * r.base_done / (r.n_slots or 1) }}%"></span></span> {{ r.base_done }}/{{ r.n_slots }}</td>
             <td class="num"><span class="mini-bar"><span style="width:{{ 100 * r.trans_done / (r.n_slots or 1) }}%"></span></span> {{ r.trans_done }}/{{ r.n_slots }}</td>
             <td>
-              {% if r.completion == 'complete' %}<span class="tag is-success is-light">Complete</span>
+              {% if r.submitted %}<span class="tag is-info is-light" title="Submitted {{ r.submitted_at[:16] }}">Submitted</span>
+              {% elif r.completion == 'complete' %}<span class="tag is-success is-light">Complete</span>
               {% elif r.completion == 'in_progress' %}<span class="tag is-warning is-light">In progress</span>
               {% else %}<span class="tag is-light">Not started</span>{% endif %}
             </td>
@@ -262,12 +266,13 @@
       data: {
         labels: daily.map(d => d.date),
         datasets: [
-          {type: "bar", label: "Outputs labelled", data: daily.map(d => d.count), backgroundColor: "#485fc7", borderRadius: 3, yAxisID: "y"},
-          {type: "line", label: "Cumulative", data: daily.map(d => d.cumulative), borderColor: "#0f8a6c", backgroundColor: "#0f8a6c", pointRadius: 2, tension: 0.25, yAxisID: "y1"}
+          {type: "line", label: "Annotations submitted that day", data: daily.map(d => d.submitted), borderColor: "#485fc7", backgroundColor: "#485fc7", pointRadius: 3, tension: 0.25, yAxisID: "y"},
+          {type: "line", label: "Annotations worked on that day", data: daily.map(d => d.worked_on), borderColor: "#f2b33d", backgroundColor: "#f2b33d", pointRadius: 3, tension: 0.25, yAxisID: "y"},
+          {type: "line", label: "Total submitted", data: daily.map(d => d.cumulative), borderColor: "#0f8a6c", backgroundColor: "#0f8a6c", borderDash: [5, 4], pointRadius: 2, tension: 0.25, yAxisID: "y1"}
         ]
       },
       options: {
-        responsive: true, interaction: {mode: "index", intersect: false},
+        responsive: true, maintainAspectRatio: false, interaction: {mode: "index", intersect: false},
         plugins: {legend: {position: "bottom", labels: {boxWidth: 10}}},
         scales: {y: {beginAtZero: true, ticks: {precision: 0}}, y1: {beginAtZero: true, position: "right", grid: {drawOnChartArea: false}, ticks: {precision: 0}}}
       }

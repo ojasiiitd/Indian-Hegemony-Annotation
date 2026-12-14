@@ -10,7 +10,7 @@ import json
 from collections import Counter, defaultdict
 
 import v2_schema
-from config import ALL_STATES, ONBOARDED_ANNOTATOR_USERNAMES
+from config import ONBOARDED_ANNOTATOR_USERNAMES
 from v2_config import V2_EXPERIMENT_ID
 
 ONBOARDED = {u.strip().lower() for u in ONBOARDED_ANNOTATOR_USERNAMES if u.strip()}
@@ -27,7 +27,8 @@ SORTS = {
 COMPLETION = {"complete": "Complete", "in_progress": "In progress", "not_started": "Not started"}
 VERDICT_LABELS = {"pending": "Pending", "accepted": "Accepted",
                   "needs_restructuring": "Needs restructuring", "rejected": "Rejected"}
-FILTER_KEYS = ["state", "creator", "assignee", "verdict", "completion", "origin", "onboarded", "q", "sort"]
+FILTER_KEYS = ["state", "creator", "assignee", "verdict", "completion", "submitted", "origin", "onboarded", "q",
+               "sort"]
 
 
 def all_rows(conn):
@@ -42,6 +43,7 @@ def all_rows(conn):
             FROM v_item_slot_status WHERE experiment_id='{V2_EXPERIMENT_ID}' GROUP BY item_id)
         SELECT p.id, p.state, p.origin, p.created_at, p.updated_at, p.base_prompt,
                p.translated_base_prompt, p.translated_language, p.ground_truth_translated_base,
+               p.ground_truth_base, p.submitted_at,
                p.annotator_id, p.assignee_id,
                a.display_name AS annotator_name, s.display_name AS assignee_name,
                COALESCE(r.verdict, 'pending') AS verdict, COALESCE(r.annotator_addressed, 0) AS addressed,
@@ -61,7 +63,9 @@ def all_rows(conn):
         d["n_slots"] = n_slots
         has_trans = bool((d["translated_base_prompt"] or "").strip())
         has_gt = bool((d["ground_truth_translated_base"] or "").strip())
-        if has_trans and has_gt and d["base_done"] == n_slots and d["trans_done"] == n_slots:
+        has_gt_base = bool((d["ground_truth_base"] or "").strip())
+        # Same rule as v2_store.completion_problems, which gates Submit.
+        if has_trans and has_gt and has_gt_base and d["base_done"] == n_slots and d["trans_done"] == n_slots:
             d["completion"] = "complete"
         elif has_trans or d["v2_generations"] or (d["origin"] == "v2"):
             d["completion"] = "in_progress"
@@ -69,6 +73,9 @@ def all_rows(conn):
             d["completion"] = "not_started"
         d["has_translation"] = has_trans
         d["has_gt_translated"] = has_gt
+        d["submitted"] = bool(d["submitted_at"])
+        # Submitted and waiting for the expert (a resubmission after restructuring counts too).
+        d["awaiting_review"] = d["submitted"] and d["verdict"] in ("pending", "needs_restructuring")
         d["progress"] = (d["base_done"] + d["trans_done"]) / (2 * n_slots) if n_slots else 0
         d["onboarded"] = (d["annotator_name"] or "").strip().lower() in ONBOARDED
         out.append(d)
@@ -91,6 +98,12 @@ def apply_filters(rows, f):
         if f.get("verdict") and r["verdict"] != f["verdict"]:
             continue
         if f.get("completion") and r["completion"] != f["completion"]:
+            continue
+        if f.get("submitted") == "yes" and not r["submitted"]:
+            continue
+        if f.get("submitted") == "no" and r["submitted"]:
+            continue
+        if f.get("submitted") == "awaiting" and not r["awaiting_review"]:
             continue
         if f.get("origin") and r["origin"] != f["origin"]:
             continue
@@ -121,58 +134,39 @@ def summary(rows):
     comp = Counter(r["completion"] for r in rows)
     return {"total": len(rows), **{v: c.get(v, 0) for v in VERDICT_LABELS},
             **{k: comp.get(k, 0) for k in COMPLETION},
-            "awaiting_review": sum(1 for r in rows if r["completion"] == "complete" and r["verdict"] == "pending"),
+            "awaiting_review": sum(1 for r in rows if r["awaiting_review"]),
+            "submitted": sum(1 for r in rows if r["submitted"]),
             "addressed": sum(1 for r in rows if r["verdict"] == "needs_restructuring" and r["addressed"])}
 
 
 def dashboard(conn, rows):
-    """Totals, per-state progress, per-annotator activity and daily v2 output."""
+    """Totals, per-state progress and daily progress in annotations."""
     by_state = defaultdict(lambda: Counter())
     for r in rows:
         s = by_state[r["state"]]
         s["items"] += 1
         s[r["completion"]] += 1
         s["translated_prompt"] += r["has_translation"]
+        s["submitted"] += r["submitted"]
         if r["verdict"] != "pending":
             s["reviewed"] += 1
         if r["verdict"] == "accepted":
             s["accepted"] += 1
-    for state in ALL_STATES:
-        by_state[state]  # every state and UT gets a row, even with no items yet
-    keys = ["items", "complete", "in_progress", "not_started", "translated_prompt", "reviewed", "accepted"]
+    keys = ["items", "complete", "in_progress", "not_started", "translated_prompt", "submitted", "reviewed",
+            "accepted"]
     states = sorted(({"state": k, **{key: v.get(key, 0) for key in keys}} for k, v in by_state.items()),
                     key=lambda x: (-x["items"], x["state"]))
 
-    people = defaultdict(lambda: Counter())
-    names = {}
-    for r in rows:
-        if r["annotator_id"]:
-            people[r["annotator_id"]]["created"] += 1
-            names[r["annotator_id"]] = r["annotator_name"]
-        if r["assignee_id"]:
-            people[r["assignee_id"]]["working_on"] += 1
-            names[r["assignee_id"]] = r["assignee_name"]
-            if r["completion"] == "complete":
-                people[r["assignee_id"]]["completed"] += 1
-            if r["verdict"] == "accepted":
-                people[r["assignee_id"]]["accepted"] += 1
-    for pid, n in conn.execute("""SELECT labelled_by, COUNT(*) FROM generations
-                                  WHERE origin='v2' AND labelled_by IS NOT NULL GROUP BY labelled_by"""):
-        people[pid]["v2_outputs"] += n
-        if pid not in names:
-            row = conn.execute("SELECT display_name FROM annotators WHERE id=?", (pid,)).fetchone()
-            names[pid] = row[0] if row else pid
-    pkeys = ["created", "working_on", "completed", "accepted", "v2_outputs"]
-    active = sorted(({"name": names.get(pid) or "—", **{k: c.get(k, 0) for k in pkeys}} for pid, c in people.items()
-                     if c["working_on"] or c["v2_outputs"]),
-                    key=lambda x: (-x["v2_outputs"], -x["working_on"], (x["name"] or "").casefold()))
-
-    daily = conn.execute("""SELECT substr(labelled_at, 1, 10) AS day, COUNT(*) FROM generations
-                            WHERE origin='v2' AND labelled_at IS NOT NULL GROUP BY day ORDER BY day""").fetchall()
+    # Daily progress in annotations (items): submitted that day, worked on that day
+    # (any v2 output labelled), and the running total of submitted annotations.
+    submitted = Counter((r["submitted_at"] or "")[:10] for r in rows if r["submitted_at"])
+    worked = dict(conn.execute("""SELECT substr(labelled_at, 1, 10), COUNT(DISTINCT item_id) FROM generations
+                                  WHERE origin='v2' AND labelled_at IS NOT NULL GROUP BY 1"""))
     running, daily_progress = 0, []
-    for day, n in daily:
-        running += n
-        daily_progress.append({"date": day, "count": n, "cumulative": running})
+    for day in sorted(set(submitted) | set(worked)):
+        running += submitted.get(day, 0)
+        daily_progress.append({"date": day, "submitted": submitted.get(day, 0),
+                               "worked_on": worked.get(day, 0), "cumulative": running})
 
     comp = Counter(r["completion"] for r in rows)
     totals = {
@@ -182,12 +176,12 @@ def dashboard(conn, rows):
         "complete": comp.get("complete", 0),
         "in_progress": comp.get("in_progress", 0),
         "not_started": comp.get("not_started", 0),
-        "v2_outputs": sum(d["count"] for d in daily_progress),
-        "active_annotators": len(active),
-        "awaiting_review": sum(1 for r in rows if r["completion"] == "complete" and r["verdict"] == "pending"),
+        "submitted": sum(1 for r in rows if r["submitted"]),
+        "worked_on": sum(1 for r in rows if r["completion"] != "not_started"),
+        "awaiting_review": sum(1 for r in rows if r["awaiting_review"]),
         "states": sum(1 for v in by_state.values() if v["items"]),
     }
-    return {"totals": totals, "states": states, "people": active, "daily": daily_progress}
+    return {"totals": totals, "states": states, "daily": daily_progress}
 
 
 def people_options(rows):
