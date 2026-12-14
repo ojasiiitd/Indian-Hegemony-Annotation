@@ -37,7 +37,8 @@
 
     <div class="v2-banner mb-4">
       Translated · v2 — base prompt + translated base prompt, 4 open models.
-      {% if admin_review %} <span class="ml-2">(Admin review)</span>{% endif %}
+      {% if expert_review %} <span class="ml-2">(Cultural expert review · {{ item.state }})</span>
+      {% elif admin_review %} <span class="ml-2">(Admin review)</span>{% endif %}
     </div>
 
     {% if error %}<div class="notification is-danger is-light">{{ error }}</div>{% endif %}
@@ -287,7 +288,7 @@
           <p class="mb-2">
             {% if review.verdict == 'accepted' %}<span class="tag is-success is-light verdict-tag">Accepted</span>
             {% elif review.verdict == 'needs_restructuring' %}<span class="tag is-warning is-light verdict-tag">Needs restructuring</span>
-            {% elif review.verdict == 'rejected' %}<span class="tag is-danger is-light verdict-tag">Not accepted</span>
+            {% elif review.verdict == 'rejected' %}<span class="tag is-danger is-light verdict-tag">Rejected</span>
             {% else %}<span class="tag is-light verdict-tag">Awaiting review</span>{% endif %}
           </p>
           <pre class="wrapped-pre">{{ review.comments or "No expert reviewer comments yet." }}</pre>
@@ -326,13 +327,24 @@
             {% if next_url %}<a class="button is-small is-light mb-0" href="{{ next_url }}">Next →</a>{% endif %}
           </div>
         </div>
-        <form method="POST" action="{{ url_for('v2.admin_item', item_id=item.id) }}">
+        {% if expert_review and not review_blocked %}
+          <p class="help mb-3"><strong>Accepted</strong> closes the item. <strong>Needs restructuring</strong> sends it back to the annotator with your comments; they fix it and submit again. <strong>Rejected</strong> closes it as not usable.</p>
+        {% endif %}
+        {% if review_blocked %}
+          <div class="notification is-warning is-light">{{ review_blocked }}</div>
+          {% if review.verdict != 'pending' %}
+            <p class="mb-2"><strong>Current verdict:</strong> {{ {"accepted": "Accepted", "needs_restructuring": "Needs restructuring", "rejected": "Rejected"}[review.verdict] }}</p>
+            <pre class="wrapped-pre mb-3">{{ review.comments or "No comments." }}</pre>
+          {% endif %}
+          <div class="buttons"><a class="button is-light" href="{{ back_url }}">Back to list</a></div>
+        {% else %}
+        <form method="POST" action="{{ review_action or url_for('v2.admin_item', item_id=item.id) }}">
           <input type="hidden" name="back" value="{{ back_qs or '' }}">
           <div class="field">
             {% for v in verdicts %}
               <label class="radio mr-4">
-                <input type="radio" name="verdict" value="{{ v }}" {% if review.verdict == v %}checked{% endif %}>
-                {{ {"pending": "Pending", "accepted": "Accept", "needs_restructuring": "Needs restructuring", "rejected": "Reject"}[v] }}
+                <input type="radio" name="verdict" value="{{ v }}" {% if review.verdict == v %}checked{% endif %} {% if expert_review %}required{% endif %}>
+                {{ {"pending": "Pending", "accepted": "Accepted", "needs_restructuring": "Needs restructuring", "rejected": "Rejected"}[v] }}
               </label>
             {% endfor %}
           </div>
@@ -347,10 +359,11 @@
           <div class="buttons">
             <button class="button is-link" type="submit" name="then" value="stay">Save review</button>
             {% if next_url %}<button class="button is-link is-light" type="submit" name="then" value="next">Save &amp; next →</button>{% endif %}
-            <a class="button is-light" href="{{ url_for('v2.edit_item', item_id=item.id) }}">Edit item</a>
+            {% if not expert_review %}<a class="button is-light" href="{{ url_for('v2.edit_item', item_id=item.id) }}">Edit item</a>{% endif %}
             <a class="button is-light" href="{{ back_url or url_for('v2.admin_list') }}">Back to list</a>
           </div>
         </form>
+        {% endif %}
       </div>
     </div>
     {% endif %}

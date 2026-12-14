@@ -8,10 +8,11 @@ import csv
 import io
 import json
 from collections import Counter, defaultdict
+from datetime import datetime, timedelta, timezone
 
 import v2_schema
 from config import ONBOARDED_ANNOTATOR_USERNAMES
-from v2_config import V2_EXPERIMENT_ID
+from v2_config import STATE_LANGUAGES, V2_EXPERIMENT_ID
 
 ONBOARDED = {u.strip().lower() for u in ONBOARDED_ANNOTATOR_USERNAMES if u.strip()}
 
@@ -157,16 +158,34 @@ def dashboard(conn, rows):
     states = sorted(({"state": k, **{key: v.get(key, 0) for key in keys}} for k, v in by_state.items()),
                     key=lambda x: (-x["items"], x["state"]))
 
-    # Daily progress in annotations (items): submitted that day, worked on that day
-    # (any v2 output labelled), and the running total of submitted annotations.
-    submitted = Counter((r["submitted_at"] or "")[:10] for r in rows if r["submitted_at"])
-    worked = dict(conn.execute("""SELECT substr(labelled_at, 1, 10), COUNT(DISTINCT item_id) FROM generations
-                                  WHERE origin='v2' AND labelled_at IS NOT NULL GROUP BY 1"""))
-    running, daily_progress = 0, []
-    for day in sorted(set(submitted) | set(worked)):
-        running += submitted.get(day, 0)
-        daily_progress.append({"date": day, "submitted": submitted.get(day, 0),
-                               "worked_on": worked.get(day, 0), "cumulative": running})
+    # Completed annotations = items the annotator submitted (Submit only accepts complete items).
+    # Days are India time; submitted_at is stored in UTC.
+    done = [(r["state"], _ist_day(r["submitted_at"])) for r in rows if r["submitted_at"]]
+    per_day = Counter(day for _, day in done)
+    today = _ist_day(datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"))
+    # One bar per day, from the first completion to today, including days with none.
+    daily_progress = []
+    if per_day:
+        day = datetime.strptime(min(per_day), "%Y-%m-%d")
+        last = datetime.strptime(max(today, max(per_day)), "%Y-%m-%d")
+        while day <= last:
+            key = day.strftime("%Y-%m-%d")
+            daily_progress.append({"date": key, "completed": per_day.get(key, 0)})
+            day += timedelta(days=1)
+
+    week_start = (datetime.strptime(today, "%Y-%m-%d") - timedelta(days=6)).strftime("%Y-%m-%d")
+    completed_by_state = defaultdict(Counter)
+    for state, day in done:
+        c = completed_by_state[state]
+        c["total"] += 1
+        c["today"] += day == today
+        c["week"] += day >= week_start
+    # Every state, including those with no items or completions yet.
+    all_states = set(STATE_LANGUAGES) | set(completed_by_state) | set(by_state)
+    completed_states = sorted(({"state": s, "items": by_state[s]["items"] if s in by_state else 0,
+                                "today": completed_by_state[s]["today"], "week": completed_by_state[s]["week"],
+                                "total": completed_by_state[s]["total"]} for s in all_states),
+                              key=lambda x: (-x["total"], -x["items"], x["state"]))
 
     comp = Counter(r["completion"] for r in rows)
     totals = {
@@ -177,11 +196,18 @@ def dashboard(conn, rows):
         "in_progress": comp.get("in_progress", 0),
         "not_started": comp.get("not_started", 0),
         "submitted": sum(1 for r in rows if r["submitted"]),
-        "worked_on": sum(1 for r in rows if r["completion"] != "not_started"),
         "awaiting_review": sum(1 for r in rows if r["awaiting_review"]),
         "states": sum(1 for v in by_state.values() if v["items"]),
     }
-    return {"totals": totals, "states": states, "daily": daily_progress}
+    return {"totals": totals, "states": states, "daily": daily_progress, "completed_states": completed_states,
+            "completed_today": sum(c["today"] for c in completed_by_state.values()),
+            "completed_week": sum(c["week"] for c in completed_by_state.values())}
+
+
+def _ist_day(utc_text):
+    """'YYYY-MM-DD' in India time for a 'YYYY-MM-DD HH:MM:SS' UTC timestamp."""
+    t = datetime.strptime(utc_text[:19], "%Y-%m-%d %H:%M:%S") + timedelta(hours=5, minutes=30)
+    return t.strftime("%Y-%m-%d")
 
 
 def people_options(rows):

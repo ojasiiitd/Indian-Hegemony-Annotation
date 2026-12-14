@@ -17,6 +17,7 @@ from v2_config import CARRYOVER_OPEN_STATES, V2_DB_PATH, V2_EXPERIMENT_ID, langu
 AXES = v2_schema.AXES
 VARIANTS = v2_schema.VARIANTS
 VERDICTS = ["pending", "accepted", "needs_restructuring", "rejected"]
+EXPERT_VERDICTS = ["accepted", "needs_restructuring", "rejected"]
 
 _schema_ready = False
 
@@ -80,6 +81,49 @@ def set_allowed_modes(conn, username, modes):
     value = ",".join(m for m in ("v1", "v2") if m in modes) or "v1"
     conn.execute("UPDATE logins SET allowed_modes=? WHERE username=?", (value, username))
     conn.commit()
+
+
+# ---------------------------------------------------------------- state experts
+
+def _norm_username(u):
+    return (u or "").strip().lower()
+
+
+def state_experts(conn):
+    """{state: username} for every state that has a cultural expert."""
+    return {r["state"]: r["username"] for r in conn.execute("SELECT state, username FROM state_experts")}
+
+
+def set_state_expert(conn, state, username, assigned_by):
+    """Make username the expert of state; an empty username removes the state's expert."""
+    username = (username or "").strip()
+    if not username:
+        conn.execute("DELETE FROM state_experts WHERE state=?", (state,))
+    else:
+        conn.execute("""INSERT INTO state_experts (state, username, assigned_by, assigned_at) VALUES (?,?,?,?)
+                        ON CONFLICT(state) DO UPDATE SET username=excluded.username,
+                        assigned_by=excluded.assigned_by, assigned_at=excluded.assigned_at""",
+                     (state, username, assigned_by, now()))
+    conn.commit()
+
+
+def expert_states(conn, user):
+    """States this (non-admin) user is the cultural expert of."""
+    me = _norm_username((user or {}).get("username"))
+    if not me or (user or {}).get("role") == "admin":
+        return []
+    return sorted(s for s, u in state_experts(conn).items() if _norm_username(u) == me)
+
+
+def expert_review_block(item, person_id):
+    """Why a state expert can't give a verdict on this item right now, or None if they can."""
+    if person_id in (item.get("annotator_id"), item.get("assignee_id")):
+        return "This is your own annotation, so another reviewer has to review it."
+    if not item.get("submitted_at"):
+        if item["review"]["verdict"] == "needs_restructuring":
+            return "You asked for restructuring. You can review it again once the annotator resubmits."
+        return "The annotator hasn't submitted this item yet. You can review it once it is submitted."
+    return None
 
 
 # ---------------------------------------------------------------- slots and LLM

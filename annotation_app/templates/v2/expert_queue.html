@@ -1,0 +1,69 @@
+{% extends "layout/base.html" %}
+{% block title %}Expert review · v2{% endblock %}
+
+{% block styles %}
+{{ super() }}
+<style>
+  .v2-badge { display: inline-block; font-size: 0.68rem; font-weight: 700; text-transform: uppercase; padding: 0.1rem 0.45rem; border-radius: 999px; white-space: nowrap; }
+  .v2-badge.from-v1 { background: #eef1fb; color: #3b4f9a; border: 1px solid #cdd5f3; }
+  .v2-badge.new-v2 { background: #e6f6f1; color: #0b5e4a; border: 1px solid #a8dcca; }
+  .chip { display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.25rem 0.7rem; border-radius: 999px; border: 1px solid #d7deea; background: #fff; font-size: 0.82rem; font-weight: 600; color: #374151; }
+  .chip.is-on { background: #485fc7; border-color: #485fc7; color: #fff; }
+  .chip .n { font-variant-numeric: tabular-nums; opacity: 0.85; }
+  .prompt-cell { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .review-table td { vertical-align: middle; font-size: 0.9rem; }
+  .review-table th { font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.03em; color: #6b7280; }
+</style>
+{% endblock %}
+
+{% block content %}
+<section class="section pt-1">
+  <div class="container">
+    <div class="card mb-5"><div class="card-content">
+      <h1 class="title is-4 mb-1">Expert review · {{ state }}</h1>
+      <p class="help">You are the cultural expert for {{ states | join(", ") }}. Open a submitted item and mark it
+        Accepted, Needs restructuring or Rejected. Needs restructuring sends it back to the annotator with your comments.</p>
+      {% if states | length > 1 %}
+        <div class="tabs is-small mt-3 mb-0"><ul>
+          {% for s in states %}<li class="{% if s == state %}is-active{% endif %}"><a href="{{ url_for('v2.expert_queue', state=s, view=view) }}">{{ s }}</a></li>{% endfor %}
+        </ul></div>
+      {% endif %}
+      <div class="mt-3" style="display:flex; gap:0.5rem; flex-wrap:wrap;">
+        {% for key, label in views.items() %}
+          <a class="chip {% if key == view %}is-on{% endif %}" href="{{ url_for('v2.expert_queue', state=state, view=key) }}">{{ label }} <span class="n">{{ counts[key] }}</span></a>
+        {% endfor %}
+      </div>
+    </div></div>
+
+    <div class="card"><div class="card-content">
+      {% if rows %}
+      <div class="table-container">
+      <table class="table is-fullwidth is-hoverable is-narrow review-table">
+        <thead><tr><th>Base prompt</th><th width="13%">Annotator</th><th width="7%">Origin</th><th width="12%">Submitted</th><th width="14%">Verdict</th><th width="7%"></th></tr></thead>
+        <tbody>
+        {% for r in rows %}
+          <tr>
+            <td><span class="prompt-cell">{{ r.base_prompt }}</span></td>
+            <td>{{ r.assignee_name or r.annotator_name or "—" }}</td>
+            <td>{% if r.origin == 'v1_carryover' %}<span class="v2-badge from-v1">from v1</span>{% else %}<span class="v2-badge new-v2">v2</span>{% endif %}</td>
+            <td>{{ r.submitted_at[:10] if r.submitted_at else "not yet" }}</td>
+            <td>
+              {% if r.verdict == 'accepted' %}<span class="tag is-success is-light">Accepted</span>
+              {% elif r.verdict == 'needs_restructuring' %}<span class="tag is-warning is-light">Needs restructuring{% if r.submitted %} · resubmitted{% endif %}</span>
+              {% elif r.verdict == 'rejected' %}<span class="tag is-danger is-light">Rejected</span>
+              {% elif r.submitted %}<span class="tag is-info is-light">Awaiting review</span>
+              {% else %}<span class="tag is-light">Not submitted</span>{% endif %}
+            </td>
+            <td><a class="button is-small is-link {% if not r.awaiting_review %}is-light{% endif %}" href="{{ url_for('v2.expert_item', item_id=r.id, state=state, view=view) }}">{{ "Review" if r.awaiting_review else "Open" }}</a></td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      </div>
+      {% else %}
+        <p class="has-text-grey">{% if view == 'awaiting' %}Nothing is waiting for your review right now.{% else %}No items here.{% endif %}</p>
+      {% endif %}
+    </div></div>
+  </div>
+</section>
+{% endblock %}

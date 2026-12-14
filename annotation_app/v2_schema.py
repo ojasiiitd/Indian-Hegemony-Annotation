@@ -178,6 +178,15 @@ CREATE TABLE IF NOT EXISTS expert_reviews (
     reviewed_at         TEXT
 );
 
+-- The cultural expert of each state (by login username, as typed at login). They see that
+-- state's items and give the verdict on submitted ones. Assigned on /v2/admin/experts.
+CREATE TABLE IF NOT EXISTS state_experts (
+    state        TEXT PRIMARY KEY,
+    username     TEXT NOT NULL,
+    assigned_by  TEXT,
+    assigned_at  TEXT
+);
+
 -- Full-item snapshots on every save (audit and undo).
 CREATE TABLE IF NOT EXISTS item_revisions (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,

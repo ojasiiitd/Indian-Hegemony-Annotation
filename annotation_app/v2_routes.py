@@ -54,16 +54,17 @@ def inject_debug_flags():
 def inject_modes():
     user = _user()
     if not user:
-        return {"user_modes": []}
+        return {"user_modes": [], "expert_states": []}
     try:
         conn = v2_store.connect()
         try:
-            return {"user_modes": v2_store.allowed_modes(conn, user)}
+            return {"user_modes": v2_store.allowed_modes(conn, user),
+                    "expert_states": v2_store.expert_states(conn, user)}
         finally:
             conn.close()
     except Exception as e:  # never break v1 pages over the v2 database
         print("[v2] could not read modes:", e)
-        return {"user_modes": ["v1"]}
+        return {"user_modes": ["v1"], "expert_states": []}
 
 
 # ---------------------------------------------------------------- annotator
@@ -238,7 +239,8 @@ def admin_list(conn):
     creators, assignees = v2_admin.people_options(rows)
     states = sorted({r["state"] for r in rows if r["state"]})  # only states that have items
     return render_template(
-        "v2/admin_list.html", rows=page_rows, filters=filters, summary=v2_admin.summary(filtered),
+        "v2/admin_list.html", experts=v2_store.state_experts(conn),
+        rows=page_rows, filters=filters, summary=v2_admin.summary(filtered),
         dashboard=v2_admin.dashboard(conn, rows), states=states, creators=creators, assignees=assignees,
         sorts=v2_admin.SORTS, completion=v2_admin.COMPLETION, verdict_labels=v2_admin.VERDICT_LABELS,
         page=page, pages=pages, page_size=page_size, total=len(filtered),
@@ -293,6 +295,123 @@ def admin_item(conn, item_id):
                            saved=request.args.get("saved") == "1" or request.args.get("saved_prev") == "1",
                            verdicts=v2_store.VERDICTS, back_qs=back_qs,
                            back_url=f"{url_for('v2.admin_list')}?{back_qs}" if back_qs else url_for("v2.admin_list"),
+                           prev_url=item_url(prev_id) if prev_id else None,
+                           next_url=item_url(next_id) if next_id else None,
+                           position=(pos + 1, len(ordered)) if pos >= 0 else None)
+
+
+@v2_bp.route("/admin/experts", methods=["GET", "POST"])
+@v2_required
+@admin_only
+def admin_experts(conn):
+    """Choose the cultural expert of each state."""
+    from auth import load_annotators
+    accounts = sorted(({"username": a.get("username", ""), "state": a.get("state") or ""}
+                       for a in load_annotators() if (a.get("username") or "").strip()),
+                      key=lambda a: a["username"].casefold())
+    names = {a["username"] for a in accounts}
+    if request.method == "POST":
+        state, username = request.form.get("state", ""), request.form.get("username", "")
+        if state not in STATE_LANGUAGES or (username and username not in names):
+            abort(400)
+        v2_store.set_state_expert(conn, state, username, _user().get("username"))
+        return redirect(url_for("v2.admin_experts", saved=state) + "#" + state.replace(" ", "_"))
+    counts = {}
+    for r in v2_admin.all_rows(conn):
+        c = counts.setdefault(r["state"], {"items": 0, "submitted": 0, "awaiting": 0, "reviewed": 0})
+        c["items"] += 1
+        c["submitted"] += r["submitted"]
+        c["awaiting"] += r["awaiting_review"]
+        c["reviewed"] += r["verdict"] != "pending"
+    empty = {"items": 0, "submitted": 0, "awaiting": 0, "reviewed": 0}
+    states = sorted(STATE_LANGUAGES, key=lambda s: (s not in counts, s))
+    return render_template("v2/admin_experts.html", states=states, counts=counts, empty=empty,
+                           accounts=accounts, names=names, experts=v2_store.state_experts(conn),
+                           saved=request.args.get("saved"))
+
+
+# ---------------------------------------------------------------- state experts
+
+EXPERT_VIEWS = {"awaiting": "Awaiting your review", "reviewed": "Reviewed", "submitted": "All submitted",
+                "all": "All items"}
+
+
+def _expert_rows(conn, state, view):
+    rows = [r for r in v2_admin.all_rows(conn) if r["state"] == state]
+    if view == "awaiting":
+        rows = sorted((r for r in rows if r["awaiting_review"]), key=lambda r: r["submitted_at"])
+    elif view == "reviewed":
+        rows = sorted((r for r in rows if r["verdict"] != "pending"), key=lambda r: r["reviewed_at"] or "",
+                      reverse=True)
+    elif view == "submitted":
+        rows = sorted((r for r in rows if r["submitted"]), key=lambda r: r["submitted_at"], reverse=True)
+    else:
+        rows = sorted(rows, key=lambda r: r["updated_at"] or r["created_at"] or "", reverse=True)
+    return rows
+
+
+def _expert_scope(conn):
+    """(states, state, view) for the expert pages; 403 for anyone who isn't a state expert."""
+    states = v2_store.expert_states(conn, _user())
+    if not states:
+        abort(403, description="You aren't the cultural expert of any state.")
+    state = request.values.get("state")
+    view = request.values.get("view")
+    return states, (state if state in states else states[0]), (view if view in EXPERT_VIEWS else "awaiting")
+
+
+@v2_bp.route("/review")
+@v2_required
+def expert_queue(conn):
+    """A state expert's list of their state's items, submitted ones first."""
+    if _user().get("role") == "admin":
+        return redirect(url_for("v2.admin_list", submitted="awaiting") + "#results")
+    states, state, view = _expert_scope(conn)
+    counts = {v: len(_expert_rows(conn, state, v)) for v in EXPERT_VIEWS}
+    return render_template("v2/expert_queue.html", states=states, state=state, view=view, views=EXPERT_VIEWS,
+                           counts=counts, rows=_expert_rows(conn, state, view), n_slots=len(v2_store.slots(conn)),
+                           verdict_labels=v2_admin.VERDICT_LABELS)
+
+
+@v2_bp.route("/review/<item_id>", methods=["GET", "POST"])
+@v2_required
+def expert_item(conn, item_id):
+    """A state expert reviews one item of their state: Accepted, Needs restructuring or Rejected."""
+    states, _, view = _expert_scope(conn)
+    item = v2_store.get_item(conn, item_id)
+    if item is None:
+        abort(404)
+    if item["state"] not in states:
+        abort(403, description="You can only review items from the state you are the expert of.")
+    user = _user()
+    person = v2_store.person_id_for(conn, user)
+    conn.commit()
+    blocked = v2_store.expert_review_block(item, person)
+    ordered = [r["id"] for r in _expert_rows(conn, item["state"], view)]
+    pos = ordered.index(item_id) if item_id in ordered else -1
+    prev_id = ordered[pos - 1] if pos > 0 else None
+    next_id = ordered[pos + 1] if 0 <= pos < len(ordered) - 1 else None
+
+    def item_url(i, **kw):
+        return url_for("v2.expert_item", item_id=i, state=item["state"], view=view, **kw)
+
+    if request.method == "POST":
+        if blocked:
+            abort(403, description=blocked)
+        verdict = request.form.get("verdict")
+        if verdict not in v2_store.EXPERT_VERDICTS:
+            abort(400, description="Choose Accepted, Needs restructuring or Rejected.")
+        v2_store.save_review(conn, item_id, user, verdict, request.form.get("comments"))
+        # In the "awaiting" list the reviewed item drops out, so "next" is the item after it.
+        if request.form.get("then") == "next" and next_id:
+            return redirect(item_url(next_id, saved_prev=1))
+        return redirect(item_url(item_id, saved=1))
+    return render_template("v2/annotate.html", item=item, form={}, slots=v2_store.slots(conn), editable=False,
+                           languages=item["languages"], user=user, admin_review=True, expert_review=True,
+                           review_blocked=blocked, review_action=item_url(item_id),
+                           saved=request.args.get("saved") == "1" or request.args.get("saved_prev") == "1",
+                           verdicts=v2_store.EXPERT_VERDICTS,
+                           back_url=url_for("v2.expert_queue", state=item["state"], view=view),
                            prev_url=item_url(prev_id) if prev_id else None,
                            next_url=item_url(next_id) if next_id else None,
                            position=(pos + 1, len(ordered)) if pos >= 0 else None)

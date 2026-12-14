@@ -579,11 +579,22 @@
         <!-- Translate (v2), next to Annotate, softly highlighted -->
         {% if user_modes and 'v2' in user_modes %}
         <a class="navbar-item nav-link nav-translate
-            {% if request.endpoint and request.endpoint.startswith('v2.') and request.endpoint not in ['v2.admin_list','v2.admin_item','v2.admin_access'] %}
+            {% if request.endpoint and request.endpoint.startswith('v2.') and request.endpoint not in ['v2.admin_list','v2.admin_item','v2.admin_access','v2.admin_experts','v2.expert_queue','v2.expert_item'] %}
                 nav-active
             {% endif %}"
             href="{{ url_for('v2.queue') }}">
             Translate
+        </a>
+        {% endif %}
+
+        {% if expert_states %}
+        <a class="navbar-item nav-link
+            {% if request.endpoint in ['v2.expert_queue','v2.expert_item'] %}
+                nav-active
+            {% endif %}"
+            href="{{ url_for('v2.expert_queue') }}"
+            title="Cultural expert review: {{ expert_states | join(', ') }}">
+            Expert review
         </a>
         {% endif %}
 
@@ -621,7 +632,7 @@
             Admin
         </a>
         <a class="navbar-item nav-link nav-admin
-            {% if request.endpoint in ['v2.admin_list','v2.admin_item','v2.admin_access'] %}
+            {% if request.endpoint in ['v2.admin_list','v2.admin_item','v2.admin_access','v2.admin_experts'] %}
                 nav-active-admin
             {% endif %}"
             href="{{ url_for('v2.admin_list') }}">

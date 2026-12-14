@@ -1,0 +1,68 @@
+{% extends "layout/base.html" %}
+{% block title %}State experts · v2{% endblock %}
+
+{% block styles %}
+{{ super() }}
+<style>
+  .experts-table td { vertical-align: middle; font-size: 0.9rem; }
+  .experts-table th { font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.03em; color: #6b7280; }
+  .num { font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; }
+  tr.no-items td { color: #9ca3af; }
+  tr.just-saved td { background: #effaf5; }
+</style>
+{% endblock %}
+
+{% block content %}
+<section class="section pt-1">
+  <div class="container">
+    <div class="card mb-5"><div class="card-content">
+      <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:1rem; flex-wrap:wrap;">
+        <div>
+          <h1 class="title is-4 mb-1">Cultural experts by state</h1>
+          <p class="help">Each state's expert sees all of that state's v2 items under <strong>Expert review</strong> in the navbar.
+            Once an annotator submits an item, the expert marks it Accepted, Needs restructuring or Rejected.
+            Needs restructuring sends it back to the annotator. Experts can't review their own annotations.
+            The expert needs an account: they sign up with the access code like an annotator, then you pick them here.</p>
+        </div>
+        <a class="button is-light is-small" href="{{ url_for('v2.admin_list') }}">← Admin v2</a>
+      </div>
+      {% if saved %}<div class="notification is-success is-light mt-3 mb-0">Saved the expert for {{ saved }}.</div>{% endif %}
+    </div></div>
+
+    <div class="card"><div class="card-content">
+      <div class="table-container">
+      <table class="table is-fullwidth is-narrow is-hoverable experts-table">
+        <thead><tr><th>State</th><th class="num">Items</th><th class="num">Submitted</th><th class="num">Awaiting review</th><th class="num">Reviewed</th><th style="width:34%">Expert</th><th></th></tr></thead>
+        <tbody>
+        {% for st in states %}
+          {% set c = counts.get(st, empty) %}
+          {% set current = experts.get(st, "") %}
+          {% set fid = "expert_" ~ loop.index %}
+          <tr id="{{ st | replace(' ', '_') }}" class="{% if not c['items'] %}no-items{% endif %} {% if saved == st %}just-saved{% endif %}">
+            <td>{{ st }}<form method="POST" id="{{ fid }}"><input type="hidden" name="state" value="{{ st }}"></form></td>
+            <td class="num">{{ c['items'] }}</td>
+            <td class="num">{{ c.submitted }}</td>
+            <td class="num">{{ c.awaiting }}</td>
+            <td class="num">{{ c.reviewed }}</td>
+            <td>
+              <div class="select is-small is-fullwidth"><select name="username" form="{{ fid }}">
+                <option value="">— No expert —</option>
+                {% if current and current not in names %}<option value="{{ current }}" selected>{{ current }} (account not found)</option>{% endif %}
+                <optgroup label="Signed up from {{ st }}">
+                  {% for a in accounts if a.state == st %}<option value="{{ a.username }}" {% if a.username == current %}selected{% endif %}>{{ a.username }}</option>{% endfor %}
+                </optgroup>
+                <optgroup label="Other states">
+                  {% for a in accounts if a.state != st %}<option value="{{ a.username }}" {% if a.username == current %}selected{% endif %}>{{ a.username }} ({{ a.state or "no state" }})</option>{% endfor %}
+                </optgroup>
+              </select></div>
+            </td>
+            <td><button class="button is-small is-link is-light" type="submit" form="{{ fid }}">Save</button></td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      </div>
+    </div></div>
+  </div>
+</section>
+{% endblock %}
