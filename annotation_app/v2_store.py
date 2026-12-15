@@ -4,6 +4,7 @@ v1 (identity) items stay in Google Sheets through sheets.py/storage.py; this
 module never touches them.
 """
 import json
+import re
 import uuid
 from datetime import datetime, timezone
 
@@ -393,6 +394,9 @@ def save_item(conn, form, user, item_id=None):
             if f"{prefix}_output" not in form:
                 continue  # locked or not on the page
             output = _clean(form.get(f"{prefix}_output"))
+            if output and "ineligible{" in re.sub(r"ineligible\{[^{}]*\}", "", output):
+                raise ValueError(f"Model {s['slot']} ({'base' if variant == 'base' else 'translated'}): "
+                                 "a part marked as unintelligible is broken. Remove that mark and mark it again.")
             # Gibberish output: flagged as not fit for annotation, so it carries no labels.
             unintelligible = 1 if output and form.get(f"{prefix}_unintelligible") == "yes" else 0
             halluc = "yes" if form.get(f"{prefix}_hallucination") == "yes" else ("no" if output else None)
@@ -426,6 +430,11 @@ def save_item(conn, form, user, item_id=None):
     if form.get("annotator_addressed") in ("yes", "no"):
         conn.execute("UPDATE expert_reviews SET annotator_addressed=? WHERE item_id=?",
                      (1 if form.get("annotator_addressed") == "yes" else 0, item_id))
+    # completed_at: when the item first had every part filled in (cleared if it loses a part).
+    if completion_problems(conn, item_id):
+        conn.execute("UPDATE prompt_items SET completed_at=NULL WHERE id=?", (item_id,))
+    else:
+        conn.execute("UPDATE prompt_items SET completed_at=COALESCE(completed_at, ?) WHERE id=?", (now(), item_id))
     conn.commit()
     return item_id
 

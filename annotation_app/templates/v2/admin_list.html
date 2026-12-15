@@ -63,8 +63,8 @@
         <div class="stat-grid mt-1">
           <div><div class="stat-tile"><div class="k">Items</div><div class="v">{{ t["items"] }}</div>
             <div class="s">{{ t.carried }} from v1 · {{ t.new_v2 }} new · {{ t.states }} state{{ "" if t.states == 1 else "s" }}</div></div></div>
-          <div><div class="stat-tile"><div class="k">Completed</div><div class="v">{{ t.submitted }}</div>
-            <div class="s">submitted by annotators · {{ dashboard.completed_today }} today</div></div></div>
+          <div><div class="stat-tile"><div class="k">Completed</div><div class="v">{{ t.complete }}</div>
+            <div class="s">every part filled in · {{ dashboard.completed_today }} today</div></div></div>
           <div><div class="stat-tile {% if t.awaiting_review %}is-attention{% endif %}"><div class="k">Awaiting review</div><div class="v">{{ t.awaiting_review }}</div>
             <div class="s"><a href="{{ url_for('v2.admin_list', submitted='awaiting') }}#results">submitted &amp; not yet reviewed →</a></div></div></div>
           <div><div class="stat-tile"><div class="k">Not started</div><div class="v">{{ t.not_started }}</div>
@@ -73,11 +73,11 @@
 
         <!-- Daily progress: its own row -->
         <div class="mt-5">
-          <p class="has-text-weight-semibold mb-2">Completed annotations per day <span class="is-size-7 has-text-grey">(submitted, India time)</span></p>
+          <p class="has-text-weight-semibold mb-2">Completed annotations per day <span class="is-size-7 has-text-grey">(India time)</span></p>
           {% if dashboard.daily %}
             <div style="position: relative; height: 260px;"><canvas id="dailyChart"></canvas></div>
           {% else %}
-            <p class="has-text-grey is-size-7">No completed (submitted) annotations yet.</p>
+            <p class="has-text-grey is-size-7">No completed annotations yet.</p>
           {% endif %}
 
           <p class="has-text-weight-semibold mt-5 mb-2">Completed annotations by state</p>
@@ -87,7 +87,7 @@
             <tbody>
             {% for s in dashboard.completed_states %}
               <tr {% if not s['items'] %}class="has-text-grey-light"{% endif %}>
-                <td>{% if s.total %}<a href="{{ url_for('v2.admin_list', state=s.state, submitted='yes') }}#results">{{ s.state }}</a>{% else %}{{ s.state }}{% endif %}</td>
+                <td>{% if s.total %}<a href="{{ url_for('v2.admin_list', state=s.state, completion='complete') }}#results">{{ s.state }}</a>{% else %}{{ s.state }}{% endif %}</td>
                 <td class="num">{{ s['items'] }}</td>
                 <td class="num">{{ s.today }}</td>
                 <td class="num">{{ s.week }}</td>
@@ -97,7 +97,7 @@
               </tr>
             {% endfor %}
             </tbody>
-            <tfoot><tr><th>All states</th><th class="num">{{ t["items"] }}</th><th class="num">{{ dashboard.completed_today }}</th><th class="num">{{ dashboard.completed_week }}</th><th class="num">{{ t.submitted }}</th><th></th></tr></tfoot>
+            <tfoot><tr><th>All states</th><th class="num">{{ t["items"] }}</th><th class="num">{{ dashboard.completed_today }}</th><th class="num">{{ dashboard.completed_week }}</th><th class="num">{{ t.complete }}</th><th></th></tr></tfoot>
           </table>
           </div>
         </div>
@@ -289,7 +289,7 @@
       data: {
         labels: daily.map(d => d.date),
         datasets: [
-          {type: "bar", label: "Completed annotations", data: daily.map(d => d.completed), backgroundColor: "#485fc7", borderRadius: 3, categoryPercentage: 0.95, barPercentage: 0.95}
+          {type: "line", label: "Completed annotations", data: daily.map(d => d.completed), borderColor: "#485fc7", backgroundColor: "rgba(72, 95, 199, 0.12)", fill: true, pointRadius: 3, pointHoverRadius: 5, tension: 0.25}
         ]
       },
       options: {

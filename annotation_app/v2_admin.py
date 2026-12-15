@@ -44,7 +44,7 @@ def all_rows(conn):
             FROM v_item_slot_status WHERE experiment_id='{V2_EXPERIMENT_ID}' GROUP BY item_id)
         SELECT p.id, p.state, p.origin, p.created_at, p.updated_at, p.base_prompt,
                p.translated_base_prompt, p.translated_language, p.ground_truth_translated_base,
-               p.ground_truth_base, p.submitted_at,
+               p.ground_truth_base, p.submitted_at, p.completed_at,
                p.annotator_id, p.assignee_id,
                a.display_name AS annotator_name, s.display_name AS assignee_name,
                COALESCE(r.verdict, 'pending') AS verdict, COALESCE(r.annotator_addressed, 0) AS addressed,
@@ -158,9 +158,11 @@ def dashboard(conn, rows):
     states = sorted(({"state": k, **{key: v.get(key, 0) for key in keys}} for k, v in by_state.items()),
                     key=lambda x: (-x["items"], x["state"]))
 
-    # Completed annotations = items the annotator submitted (Submit only accepts complete items).
-    # Days are India time; submitted_at is stored in UTC.
-    done = [(r["state"], _ist_day(r["submitted_at"])) for r in rows if r["submitted_at"]]
+    # Completed annotations = items with every part filled in (completion "complete"), whether or
+    # not they were submitted. Day = completed_at, or the last save for items completed before
+    # completed_at existed. Days are India time; timestamps are stored in UTC.
+    done = [(r["state"], _ist_day(r["completed_at"] or r["updated_at"] or r["created_at"]))
+            for r in rows if r["completion"] == "complete"]
     per_day = Counter(day for _, day in done)
     today = _ist_day(datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"))
     # One bar per day, from the first completion to today, including days with none.

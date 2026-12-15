@@ -238,7 +238,8 @@ _ADDED_COLUMNS = {
                      ("mt_translated_base_prompt", "TEXT"), ("mt_language", "TEXT"), ("mt_engine", "TEXT"),
                      ("mt_created_at", "TEXT"),
                      # Submit: the annotator says the item is complete and ready for expert review.
-                     ("submitted_at", "TEXT"), ("submitted_by", "TEXT REFERENCES annotators(id)")],
+                     ("submitted_at", "TEXT"), ("submitted_by", "TEXT REFERENCES annotators(id)"),
+                     ("completed_at", "TEXT")],
     "v1_lineage": [("v1_expert_reviews", "TEXT")],
     "generations": [("unintelligible", "INTEGER NOT NULL DEFAULT 0"),
                     ("copied_from_model", "TEXT REFERENCES models(id)")],

@@ -22,6 +22,11 @@
   .mt-notice-row { display: flex; align-items: center; justify-content: space-between; gap: .75rem; flex-wrap: wrap; }
   .mt-regen-btn { height: auto; padding: .2rem .6rem; }
   textarea[data-v2-reason] { min-height: calc(2 * 1.5em + 1.25em + 14px); }
+  /* Parts of a translated output marked as not fit for annotation; stored as ineligible{...} */
+  mark.v2-inel { background: #ffd9d9; color: inherit; border-radius: 3px; padding: 0 1px; }
+  .v2-inel-editable mark.v2-inel { cursor: pointer; }
+  #v2_inel_pop { position: absolute; z-index: 60; display: none; }
+  #v2_inel_pop .button { box-shadow: 0 6px 14px rgba(31,42,68,0.25); }
 </style>
 {% endblock %}
 
@@ -380,9 +385,172 @@ function v2RenderPreview(id) {
   if (!src || !preview) return;
   const text = src.value;
   preview.classList.toggle("is-loading", text === "Generating…");
-  if (window.renderMarkdownElement) window.renderMarkdownElement(preview, text);
-  else preview.textContent = text;
+  // ineligible{...} is shown as a light-red highlight, never as the raw marker.
+  let i = 0;
+  const shown = text.replace(INEL_RE, (m, inner) => `<mark class="v2-inel" data-i="${i++}">${inner}</mark>`);
+  if (window.renderMarkdownElement) window.renderMarkdownElement(preview, shown);
+  else preview.textContent = text.replace(INEL_RE, "$1");
 }
+
+// ---- Marking parts of a translated output as unintelligible ----------------------------
+// The output text itself carries the marks: "yeh duniya ineligible{husa misa}".
+// The annotator selects text in the rendered output and clicks "Mark as unintelligible";
+// clicking a red part offers "Remove mark". Work is done on the plain text (markers removed)
+// plus a list of [start, end) spans in it, then the markers are written back.
+const INEL_RE = /ineligible\{([^{}]*)\}/g;
+const MD_CHARS = "*_`#>~";
+
+function inelParse(raw) {
+  const spans = []; let plain = "", last = 0, m;
+  INEL_RE.lastIndex = 0;
+  while ((m = INEL_RE.exec(raw))) {
+    plain += raw.slice(last, m.index);
+    spans.push([plain.length, plain.length + m[1].length]);
+    plain += m[1]; last = m.index + m[0].length;
+  }
+  return {plain: plain + raw.slice(last), spans};
+}
+
+function inelBuild(plain, spans) {
+  let out = "", last = 0;
+  spans.sort((a, b) => a[0] - b[0]).forEach(([s, e]) => {
+    out += plain.slice(last, s) + "ineligible{" + plain.slice(s, e) + "}"; last = e;
+  });
+  return out + plain.slice(last);
+}
+
+// A pattern for the selected text that skips markdown characters and spacing between letters,
+// since the rendered output has neither.
+function inelPattern(selText) {
+  const chars = [...selText].filter(c => !/\s/.test(c) && !MD_CHARS.includes(c));
+  if (!chars.length) return null;
+  const esc = c => c.replace(/[.*+?^${}()|[\]\\\-\/]/g, "\\$&");
+  return new RegExp(chars.map(esc).join("[\\s*_`#>~]*"), "gu");
+}
+
+function inelEditablePreview(node) {
+  const el = node && (node.nodeType === 1 ? node : node.parentElement);
+  const preview = el && el.closest("[data-output-preview-for$='_translated_base_output']");
+  if (!preview || preview.closest("fieldset[disabled]")) return null;
+  return preview;
+}
+
+function inelSetOutput(preview, raw) {
+  const out = document.getElementById(preview.getAttribute("data-output-preview-for"));
+  out.value = raw;
+  out.dispatchEvent(new Event("input", {bubbles: true}));  // the form's unsaved-changes tracking
+  if (window.markFormDirty) window.markFormDirty();
+  v2RenderPreview(out.id);
+}
+
+function inelMarkSelection(preview, range) {
+  const out = document.getElementById(preview.getAttribute("data-output-preview-for"));
+  const {plain, spans} = inelParse(out.value);
+  const re = inelPattern(range.toString());
+  if (!re) return;
+  // Which occurrence did they select? Count matches in the rendered text before the selection.
+  const before = document.createRange();
+  before.setStart(preview, 0); before.setEnd(range.startContainer, range.startOffset);
+  const k = (before.toString().match(re) || []).length;
+  const matches = [...plain.matchAll(re)];
+  const m = matches[k] || (matches.length === 1 ? matches[0] : null);
+  if (!m) { alert("Couldn't match this selection to the output. Try selecting a smaller part, within one line."); return; }
+  let s = m.index, e = m.index + m[0].length;
+  // Snap to whole words, then drop markdown characters and spaces at the edges.
+  while (s > 0 && !/\s/.test(plain[s - 1])) s--;
+  while (e < plain.length && !/\s/.test(plain[e])) e++;
+  const edge = c => /\s/.test(c) || MD_CHARS.includes(c);
+  while (s < e && edge(plain[s])) s++;
+  while (e > s && edge(plain[e - 1])) e--;
+  if (s >= e) return;
+  const piece = plain.slice(s, e);
+  if (/[{}]/.test(piece)) { alert("This part contains { or }, which can't be marked. Select a smaller part."); return; }
+  // One mark per line, so a mark never spans a paragraph or list item.
+  const added = [];
+  let pos = s;
+  piece.split("\n").forEach(line => {
+    let a = pos, b = pos + line.length; pos = b + 1;
+    while (a < b && edge(plain[a])) a++;
+    while (b > a && edge(plain[b - 1])) b--;
+    // A selection that starts or ends inside bold text takes in the whole bold part,
+    // so the ** markers stay balanced: "**कोकण** प्रदेशात" rather than "कोकण** प्रदेशात".
+    const nBold = t => (t.match(/\*\*/g) || []).length;
+    if (a < b && nBold(plain.slice(a, b)) % 2) {
+      const lineStart = plain.lastIndexOf("\n", a - 1) + 1;
+      if (nBold(plain.slice(lineStart, a)) % 2) a = plain.lastIndexOf("**", a - 1);
+      else { const k = plain.indexOf("**", b); if (k >= 0) b = k + 2; }
+    }
+    if (a < b) added.push([a, b]);
+  });
+  // Bold/italic markers must stay balanced inside a mark, or the rendering breaks.
+  for (const [a, b] of added) {
+    const t = plain.slice(a, b), bold = (t.match(/\*\*/g) || []).length;
+    const single = (t.replace(/\*\*/g, "").match(/\*/g) || []).length;
+    if (bold % 2 || single % 2 || (t.match(/`/g) || []).length % 2 || (t.match(/__/g) || []).length % 2) {
+      alert("This selection crosses bold or other formatting. Select a slightly smaller or larger part."); return;
+    }
+  }
+  // Merge with marks it overlaps or touches.
+  let all = spans.concat(added).sort((x, y) => x[0] - y[0]);
+  const merged = [];
+  all.forEach(([a, b]) => {
+    const last = merged[merged.length - 1];
+    if (last && a <= last[1] && !plain.slice(last[1], a).includes("\n")) last[1] = Math.max(last[1], b);
+    else merged.push([a, b]);
+  });
+  inelSetOutput(preview, inelBuild(plain, merged));
+}
+
+function inelRemoveMark(preview, index) {
+  const out = document.getElementById(preview.getAttribute("data-output-preview-for"));
+  const {plain, spans} = inelParse(out.value);
+  spans.splice(index, 1);
+  inelSetOutput(preview, inelBuild(plain, spans));
+}
+
+function inelSetupPopup() {
+  const pop = document.createElement("div");
+  pop.id = "v2_inel_pop";
+  const btn = document.createElement("button");
+  btn.type = "button"; btn.className = "button is-small is-danger";
+  pop.appendChild(btn); document.body.appendChild(pop);
+  let action = null;
+  const hide = () => { pop.style.display = "none"; action = null; };
+  const showAt = (rect, label, fn) => {
+    btn.textContent = label; action = fn;
+    pop.style.left = (rect.left + window.scrollX) + "px";
+    pop.style.top = (rect.bottom + window.scrollY + 6) + "px";
+    pop.style.display = "block";
+  };
+  btn.addEventListener("mousedown", e => e.preventDefault());  // keep the selection
+  btn.addEventListener("click", () => { const fn = action; hide(); window.getSelection().removeAllRanges(); if (fn) fn(); });
+
+  document.querySelectorAll("[data-output-preview-for$='_translated_base_output']").forEach(p => {
+    if (inelEditablePreview(p)) p.classList.add("v2-inel-editable");
+  });
+
+  document.addEventListener("mouseup", e => {
+    if (pop.contains(e.target)) return;
+    setTimeout(() => {  // let the browser finish updating the selection
+      const sel = window.getSelection();
+      if (sel && !sel.isCollapsed && sel.rangeCount) {
+        const range = sel.getRangeAt(0);
+        const preview = inelEditablePreview(range.commonAncestorContainer);
+        if (preview && range.toString().trim()) {
+          const rects = range.getClientRects();  // under the end of the selection
+          const r = rects.length ? rects[rects.length - 1] : range.getBoundingClientRect();
+          return showAt(r,"Mark as unintelligible", () => inelMarkSelection(preview, range.cloneRange()));
+        }
+      }
+      const mark = e.target.closest && e.target.closest("mark.v2-inel");
+      const preview = mark && inelEditablePreview(mark);
+      if (preview) return showAt(mark.getBoundingClientRect(), "Remove mark", () => inelRemoveMark(preview, +mark.dataset.i));
+      hide();
+    }, 0);
+  });
+  window.addEventListener("scroll", hide, {passive: true});
+}
+document.addEventListener("DOMContentLoaded", inelSetupPopup);
 
 {% if not item and all_states %}
 // Admin creating a new item: the state picker sets the item's state, the
