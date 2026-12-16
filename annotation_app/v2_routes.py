@@ -47,7 +47,7 @@ def admin_only(f):
 @v2_bp.context_processor
 def inject_debug_flags():
     # DEBUG (temporary): lets v2 templates show real model names. Remove with V2_DEBUG_MODEL_NAMES.
-    return {"debug_model_names": V2_DEBUG_MODEL_NAMES}
+    return {"debug_model_names": V2_DEBUG_MODEL_NAMES, "mt_engine_label": v2_translate.engine_label}
 
 
 @v2_bp.app_context_processor
@@ -193,8 +193,9 @@ def translate(conn):
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
     except Exception as e:
-        return jsonify({"error": f"Google Translate failed: {e}"}), 502
-    return jsonify({"text": out, "engine": v2_translate.ENGINE})
+        return jsonify({"error": f"Machine translation failed: {e}"}), 502
+    return jsonify({"text": out, "engine": v2_translate.ENGINE,
+                    "engine_label": v2_translate.engine_label(v2_translate.ENGINE)})
 
 
 def _embed_new_prompt(item_id, state, base_prompt):

@@ -1,4 +1,5 @@
-"""Pre-fill machine-translation drafts of v2 base prompts (Google Translate, free endpoint).
+"""Pre-fill machine-translation drafts of v2 base prompts (Gemini 3.8 Flash via OpenRouter,
+see v2_translate.py; Google Translate until 2026-12-16).
 
 Each draft goes in prompt_items.mt_* and is shown to the annotator as an
 unverified starting point; the real translated_base_prompt is never written.
@@ -58,7 +59,7 @@ def main():
     for r in rows:
         language = r["translated_language"] or (languages_for(r["state"]) or [None])[0]
         if not v2_translate.supported(language):
-            stats[f"skipped: no Google language ({language or 'none'})"] += 1
+            stats[f"skipped: no machine translation ({language or 'none'})"] += 1
             continue
         if r["mt_translated_base_prompt"] and r["mt_language"] == language and not args.force:
             stats["skipped: draft already there"] += 1

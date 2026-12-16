@@ -169,7 +169,7 @@
               <input type="hidden" name="mt_language" id="mt_language" value="{{ mt_lang }}">
               <div class="notification is-warning is-light py-2 px-3 mt-2 mb-1 is-size-7 {% if not from_mt %}is-hidden{% endif %}" id="mt_notice">
                 <div class="mt-notice-row">
-                  <span><strong>Machine translation (Google Translate<span id="mt_notice_lang">{% if mt_lang %}, {{ mt_lang }}{% endif %}</span>)</strong> —
+                  <span><strong>Machine translation (<span id="mt_notice_engine">{{ mt_engine_label(item.mt_engine if item else none) }}</span><span id="mt_notice_lang">{% if mt_lang %}, {{ mt_lang }}{% endif %}</span>)</strong> —
                   a starting draft only.</span>
                   <button type="button" class="button is-small is-warning is-light mt-regen-btn" onclick="v2MachineTranslate()">Regenerate translation</button>
                 </div>
@@ -605,6 +605,7 @@ async function v2MachineTranslate() {
     document.getElementById("mt_text").value = data.text;
     document.getElementById("mt_language").value = language;
     document.getElementById("mt_notice_lang").textContent = ", " + language;
+    if (data.engine_label) document.getElementById("mt_notice_engine").textContent = data.engine_label;
     document.getElementById("mt_notice").classList.remove("is-hidden");
     document.getElementById("mt_btn_row").classList.add("is-hidden");
   } catch (e) {
