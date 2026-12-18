@@ -60,7 +60,7 @@
     {% if item and item.submitted_at %}
       <div class="notification is-info is-light">
         Submitted for expert review on {{ item.submitted_at[:16] }}{% if item.submitted_by_name %} by {{ item.submitted_by_name }}{% endif %}.
-        {% if not admin_review and review.verdict != 'accepted' %}It can be edited again if the reviewer asks for changes.{% endif %}
+        {% if editable and not admin_review %}You can still edit it. If you remove a part, it is taken back out of review until you submit again.{% endif %}
       </div>
     {% elif item and not editable and not admin_review %}
       <div class="notification is-warning is-light">
@@ -315,8 +315,8 @@
           <button class="button is-success is-medium" type="submit" name="action" value="save"
                   title="Save your progress. You can keep editing.">Save</button>
           <button class="button is-link is-medium" type="submit" name="action" value="submit"
-                  title="Save and send for expert review. The item locks until the reviewer responds."
-                  onclick="return confirm('Submit this annotation for expert review?\n\nIt will be saved and locked until the reviewer responds. Incomplete items are saved but not submitted.')">Submit</button>
+                  title="Save and send for expert review. You can still edit it afterwards."
+                  onclick="return confirm('Submit this annotation for expert review?\n\nIt will be saved. You can still edit it afterwards. Incomplete items are saved but not submitted.')">Submit</button>
         </div>
       {% endif %}
     </form>

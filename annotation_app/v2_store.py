@@ -297,8 +297,6 @@ def can_edit(item, person_id, user):
         return False
     if item["review"]["verdict"] == "accepted":
         return False
-    if item.get("submitted_at"):
-        return False  # submitted: locked until the reviewer responds (needs_restructuring reopens it)
     if item.get("origin") == "v1_carryover":
         # one annotator per carried-over item: whoever saves it first
         return item.get("assignee_id") in (None, person_id)
@@ -431,8 +429,11 @@ def save_item(conn, form, user, item_id=None):
         conn.execute("UPDATE expert_reviews SET annotator_addressed=? WHERE item_id=?",
                      (1 if form.get("annotator_addressed") == "yes" else 0, item_id))
     # completed_at: when the item first had every part filled in (cleared if it loses a part).
+    # Annotators can edit after Submit (user decision, 2026-12-18). An edit that leaves a part empty
+    # also takes the item out of review, so experts never get an incomplete item.
     if completion_problems(conn, item_id):
-        conn.execute("UPDATE prompt_items SET completed_at=NULL WHERE id=?", (item_id,))
+        conn.execute("UPDATE prompt_items SET completed_at=NULL, submitted_at=NULL, submitted_by=NULL WHERE id=?",
+                     (item_id,))
     else:
         conn.execute("UPDATE prompt_items SET completed_at=COALESCE(completed_at, ?) WHERE id=?", (now(), item_id))
     conn.commit()
@@ -465,8 +466,9 @@ def submit_item(conn, item_id, user):
     problems = completion_problems(conn, item_id)
     if problems:
         return problems
-    conn.execute("UPDATE prompt_items SET submitted_at=?, submitted_by=? WHERE id=?",
-                 (now(), person_id_for(conn, user), item_id))
+    # Submitting again after an edit keeps the first submission time (its place in the review queue).
+    conn.execute("UPDATE prompt_items SET submitted_at=COALESCE(submitted_at, ?), submitted_by=COALESCE(submitted_by, ?)"
+                 " WHERE id=?", (now(), person_id_for(conn, user), item_id))
     # A resubmission after "needs restructuring" means the feedback was addressed.
     conn.execute("UPDATE expert_reviews SET annotator_addressed=1 WHERE item_id=? AND verdict='needs_restructuring'",
                  (item_id,))
