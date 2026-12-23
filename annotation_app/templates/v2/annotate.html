@@ -21,7 +21,9 @@
   body { padding-bottom: 4rem; }
   .mt-notice-row { display: flex; align-items: center; justify-content: space-between; gap: .75rem; flex-wrap: wrap; }
   .mt-regen-btn { height: auto; padding: .2rem .6rem; }
-  textarea[data-v2-reason] { min-height: calc(2 * 1.5em + 1.25em + 14px); }
+  /* Tall enough for the whole placeholder: 3 lines, or 4 on narrow screens. */
+  textarea[data-v2-reason] { min-height: calc(3 * 1.5em + 1.25em + 4px); }
+  @media (max-width: 1215px) { textarea[data-v2-reason] { min-height: calc(4 * 1.5em + 1.25em + 4px); } }
   /* Parts of a translated output marked as not fit for annotation; stored as ineligible{...} */
   mark.v2-inel { background: #ffd9d9; color: inherit; border-radius: 3px; padding: 0 1px; }
   .v2-inel-editable mark.v2-inel { cursor: pointer; }
